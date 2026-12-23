@@ -1,0 +1,159 @@
+-- ============================================================================
+-- ABON – All Biomes on Nauvis: Zentrale Tuning-Konfiguration
+-- ============================================================================
+-- Diese Datei sammelt fortgeschrittene Feintuning-Werte, die über die
+-- normalen Mod-Einstellungen im Spiel hinausgehen.
+--
+-- Nach jeder Änderung hier muss Factorio neu gestartet werden.
+-- Änderungen wirken nur auf NEU generierte Chunks (oder neue Karten).
+-- ============================================================================
+
+return {
+
+  -- --------------------------------------------------------------------------
+  -- 1. FESTLAND-ANTEIL IN AQUILO & FULGORA
+  -- --------------------------------------------------------------------------
+  -- Diese Werte verschieben die interne Geländehöhe ("elevation") NUR
+  -- innerhalb der jeweiligen Biom-Inseln auf Nauvis. Die echten Planeten
+  -- Aquilo und Fulgora (falls aktiviert) bleiben komplett unverändert.
+  --
+  -- Berechnungsformel:
+  --   elevation_offset = elev_base + (Mod-Einstellung_% - elev_ref_pct) * elev_per_pct
+  --
+  -- Hinweis: Diese Zahlen stammen aus realen Messungen von Factorio 2.1.
+  -- Ein HÖHERER Offset bedeutet MEHR festes Land und WENIGER Meer.
+  -- --------------------------------------------------------------------------
+
+  -- Aquilo: In Vanilla liegt fast alles außerhalb der Startinsel unter 0 (= Ammoniakmeer).
+  -- Standard-Rechnung bei 60 %: 15.2 + (60 - 50) * 0.04 = +15.60
+  aquilo_elev_base = 15.2,      -- Höhenverschiebung bei genau 50 % Landanteil
+  aquilo_elev_per_pct = 0.04,   -- Wie stark sich die Höhe pro 1 %-Punkt der Mod-Einstellung ändert
+  aquilo_elev_ref_pct = 50,     -- Bezugspunkt in % für aquilo_elev_base (nicht ohne Grund ändern)
+
+  -- Fulgora: In Vanilla liegt die Grenze Ölmeer/Festland ungefähr bei Höhe ~70.
+  -- Standard-Rechnung bei 60 %: 0.0 + (60 - 25) * 1.5 = +52.50 (~55 % Land im Playtest)
+  fulgora_elev_base = 0.0,      -- Höhenverschiebung bei genau 25 % Landanteil (Vanilla-Basiswert)
+  fulgora_elev_per_pct = 1.5,   -- Wie stark sich die Höhe pro 1 %-Punkt der Mod-Einstellung ändert
+  fulgora_elev_ref_pct = 25,    -- Bezugspunkt in % für fulgora_elev_base (nicht ohne Grund ändern)
+
+
+  -- --------------------------------------------------------------------------
+  -- 2. GRÖSSE & DICHTE DER ÄUSSEREN MEGA-BIOM-INSELN
+  -- --------------------------------------------------------------------------
+  -- Außerhalb von "Abstand für Mega-Biom-Inseln" (Mod-Einstellung) wechselt
+  -- ABON von den kompakten inneren Inseln auf ein größeres Zellenraster,
+  -- damit im Endgame riesige Biom-Inseln für Mega-Außenposten entstehen.
+  -- --------------------------------------------------------------------------
+
+  -- Multiplikator für den Abstand zwischen den Zentren der Mega-Biom-Inseln.
+  -- Formel: mega_scale = biome_scale * mega_scale_factor
+  -- Beispiel: Bei biome_scale = 1000 und Faktor 2 -> alle 2000 Tiles ein Rasterplatz.
+  -- Warnung: Werte >= 3 ergeben sehr wenige Mega-Zellen pro Kartenbereich, wodurch
+  --          einzelne Biome durch Zufall zu selten oder gar nicht erscheinen können.
+  mega_scale_factor = 2,
+
+  -- Basisradius einer Mega-Biom-Insel als Anteil von mega_scale.
+  -- Beispiel: 0.31 * 2000 = 620 Tiles Radius (~1240 Tiles Durchmesser).
+  -- Sinnvoller Bereich: 0.20 bis 0.34.
+  mega_base_radius_ratio = 0.31,
+
+  -- Absoluter Maximalradius einer Mega-Biom-Insel (Schutz vor Zell-Clipping).
+  -- Auch wenn der Wachstumsfaktor (+10 % / 1000 Tiles) weiter steigt, wird der
+  -- Radius hier gedeckelt, damit keine Mega-Insel ihre Nachbarzelle anschneidet.
+  -- Beispiel: 0.36 * 2000 = 720 Tiles Radius (~1440 Tiles Durchmesser).
+  -- Warnung: Zusammen mit mega_jitter sollte gelten: mega_max_radius_ratio + mega_jitter <= 0.49
+  mega_max_radius_ratio = 0.36,
+
+  -- Anteil der Mega-Zellen, die leer (= reines Nauvis) bleiben, relativ zur
+  -- normalen Nauvis-Quote im Innenbereich.
+  -- Beispiel: Bei "Anteil fremder Biom-Inseln = 55 %" sind innen 45 % der Zellen leer.
+  --           Mit Faktor 0.4 bleiben im Mega-Bereich nur 45 % * 0.4 = 18 % leer
+  --           (= 82 % der Mega-Zellen tragen tatsächlich eine Mega-Biom-Insel).
+  -- 0.0 = jede Mega-Zelle bekommt eine Insel, 1.0 = gleiche Dichte wie innen.
+  mega_nauvis_share_factor = 0.4,
+
+
+  -- --------------------------------------------------------------------------
+  -- 3. ORGANISCHE INSEL-ANORDNUNG (GEGEN SCHACHBRETT-/CITYBLOCK-OPTIK)
+  -- --------------------------------------------------------------------------
+  -- Weil ABON pro Zelle entscheidet (damit keine Biom-Insel je durchgesägt
+  -- wird), sähen die Inseln ohne Gegenmaßnahmen wie ein gerades Schachbrett
+  -- aus. Diese Werte brechen die Optik auf – ohne Inseln abzuschneiden.
+  -- --------------------------------------------------------------------------
+
+  -- Drehwinkel des gesamten Zellenrasters in Grad (gegen waagerechte/senkrechte Gassen).
+  -- Die 4 Himmelsrichtungen (N=Aquilo, S=Vulcanus, W=Fulgora, O=Gleba) bleiben dabei
+  -- exakt auf N/S/W/O ausgerichtet!
+  -- Sinnvoller Bereich: 0 (nicht gedreht) bis 44. Empfohlen: 23 bis 37.
+  raster_rotation_deg = 31,
+
+  -- Maximale zufällige Verschiebung des Mittelpunkts innerhalb einer Zelle
+  -- (als Anteil der Zellengröße in jede Richtung).
+  -- Beispiel innen: 0.17 * 1000 = bis zu ±170 Tiles aus der Zellmitte verschoben.
+  -- Beispiel mega:  0.12 * 2000 = bis zu ±240 Tiles aus der Zellmitte verschoben.
+  -- Warnung: Größere Werte = weniger Raster-Optik, aber die Insel darf nicht an die
+  --          Zellgrenze stoßen. Regel: max_radius_ratio + jitter <= 0.49
+  --          (innen liegt max_radius_ratio fest bei 0.29 -> inner_jitter <= 0.20).
+  inner_jitter = 0.17,
+  mega_jitter = 0.12,
+
+  -- Wellenlänge der unregelmäßigen Buchten/Halbinseln entlang der Außenkante
+  -- jeder Biom-Insel (als Anteil der jeweiligen Zellengröße).
+  -- Beispiel innen: 0.25 * 1000 = große Buchten im Abstand von ca. 250 Tiles.
+  -- Kleiner Wert (z. B. 0.10) = viele kleine Zacken; großer Wert (0.40) = sanfte Kurven.
+  inner_warp_scale_ratio = 0.25,
+  mega_warp_scale_ratio = 0.26,
+
+  -- Ausprägung/Tiefe der Buchten und Halbinseln entlang der Außenkante
+  -- (als Anteil der jeweiligen Zellengröße).
+  -- Beispiel innen: 0.09 * 1000 = Rand schwingt bis ca. ±90 Tiles nach innen/außen.
+  -- 0.0 = glatte, geometrische Kreise/Ovale.
+  -- Warnung: Werte > 0.14 können dazu führen, dass einzelne Ausbuchtungen die
+  --          Zellgrenze erreichen und dort gerade abgeschnitten werden.
+  inner_warp_amp_ratio = 0.09,
+  mega_warp_amp_ratio = 0.10,
+
+  -- Verzahnung der 45°-Grenzen zwischen den 4 Himmelsrichtungen (z. B. zwischen
+  -- Aquilo im Norden und Fulgora im Westen).
+  -- Die Verschiebung wird NUR am Mittelpunkt jeder Insel geprüft – deshalb
+  -- wird keine Insel zerschnitten, aber die Nachbar-Biome mischen sich entlang
+  -- der Diagonalen organisch statt entlang einer geraden Linie.
+  --   quadrant_warp_scale_ratio: Größe der Verzahnungswellen (Anteil von mega_scale)
+  --   quadrant_warp_amp_ratio:   Stärke der Verzahnung in Tiles (Anteil von mega_scale)
+  --                              Beispiel: 0.55 * 2000 = ±1100 Tiles organische Verzahnung.
+  --                              0.0 = strikte, gerade 45°-Grenze.
+  quadrant_warp_scale_ratio = 0.9,
+  quadrant_warp_amp_ratio = 0.55,
+
+
+  -- --------------------------------------------------------------------------
+  -- 4. DEMOLISHER-TERRITORIEN (VULCANUS)
+  -- --------------------------------------------------------------------------
+
+  -- Größe des Sub-Rasters, das große Vulcanus-Biom-Inseln in mehrere
+  -- Demolisher-Territorien unterteilt.
+  -- Formel: demolisher_grid = max(256, biome_scale * demolisher_grid_factor)
+  -- Beispiel: 1000 * 0.48 = 480 Tiles (~15x15 Chunks pro Territorium).
+  -- Kleinerer Wert = mehr Demolisher pro Insel; größerer Wert = weniger, aber größere Reviere.
+  demolisher_grid_factor = 0.48,
+
+
+  -- --------------------------------------------------------------------------
+  -- 5. SCHUTZ- & GAMEPLAY-REGELN
+  -- --------------------------------------------------------------------------
+
+  -- true  = Der eingestellte Erz-Sicherheitsabstand (nr-ore-border-margin) gilt
+  --         auch für Nauvis-Ressourcen (Eisen, Kupfer, Kohle, Stein, Uran, Öl),
+  --         sodass keine Nauvis-Erzfelder von fremden Biom-Inseln angeschnitten werden.
+  --         (Das Nauvis-Startgebiet selbst bleibt immer unberührt.)
+  -- false = Sicherheitsabstand gilt nur für fremde Ressourcen (Kalzit, Wolfram, usw.).
+  protect_nauvis_ores = true,
+
+  -- true  = Setzt collision_mask.layers.player = true auf die 4 Ölmeer-Tiles
+  --         (Fulgora) und die 2 Ammoniakmeer-Tiles (Aquilo). Damit können Spieler,
+  --         Beißer, Autos und Panzer nicht mehr einfach darüber laufen/fahren.
+  --         Fundamente, Eisplattformen, Offshore-Pumpen und Schienenstützen
+  --         funktionieren weiter normal. Gleba-Sümpfe bleiben begeh-/befahrbar.
+  -- false = Originales Vanilla-Verhalten (Öl-/Ammoniakmeer bleibt überquerbar).
+  block_oil_and_ammoniacal_oceans = true,
+}

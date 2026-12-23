@@ -1,0 +1,12 @@
+{
+  "name": "abon",
+  "version": "0.9.0",
+  "title": "ABON – All Biomes on Nauvis",
+  "author": "Dschimmi",
+  "factorio_version": "2.1",
+  "description": "Adds Vulcanus, Gleba, Fulgora, and Aquilo as distant, organically scattered biome islands on Nauvis while keeping space platforms and Promethium fully playable.",
+  "dependencies": [
+    "base >= 2.1.0",
+    "space-age >= 2.1.0"
+  ]
+}

@@ -1,0 +1,14 @@
+# Lokale VS-Code- & FMTK-Einstellungen
+.vscode/
+
+# Gepackte Mod-Releases & temporäre Dateien
+*.zip
+*.log
+*.tmp
+*.bak
+*.swp
+
+# Betriebssystem-Dateien
+Thumbs.db
+desktop.ini
+.DS_Store
