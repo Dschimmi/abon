@@ -926,6 +926,14 @@ local function get_nauvis_surface_prop(prop_name)
   return nil
 end
 
+local function recipe_has_category(recipe, target_cat)
+  if not recipe or not recipe.categories then return false end
+  for _, cat in ipairs(recipe.categories) do
+    if cat == target_cat then return true end
+  end
+  return false
+end
+
 local function is_crusher_or_crushing_proto(proto)
   if not proto then return false end
   if proto.name == "crusher" then return true end
@@ -934,7 +942,7 @@ local function is_crusher_or_crushing_proto(proto)
       if cat == "crushing" then return true end
     end
   end
-  if proto.type == "recipe" and proto.category == "crushing" then
+  if proto.type == "recipe" and recipe_has_category(proto, "crushing") then
     return true
   end
   return false
@@ -991,7 +999,7 @@ end
 -- (und alle Mod-Rezepte mit "reprocessing") auf Planeten & Raumplattformen erlauben
 if allow_reprocessing_quality then
   for recipe_name, recipe in pairs(data.raw.recipe or {}) do
-    if recipe.allow_quality == false and (recipe.category == "crushing" or recipe_name:find("reprocessing")) then
+    if recipe.allow_quality == false and (recipe_has_category(recipe, "crushing") or recipe_name:find("reprocessing")) then
       recipe.allow_quality = true
     end
   end
@@ -1001,7 +1009,14 @@ end
 -- 4. OPTIONALE VANILLA-PLANETEN & PROMETHIUM-ROUTE (Mod-Planeten geschützt!)
 -- ============================================================================
 if hide_vanilla then
+  ---@class RedrawnPlanetPrototype : data.PlanetPrototype
+  ---@field redrawn_connections_exclude? boolean
+
+  ---@class RedrawnSpaceConnectionPrototype : data.SpaceConnectionPrototype
+  ---@field redrawn_connections_keep? boolean
+
   for pname, _ in pairs(FOREIGN_PLANETS) do
+    ---@type RedrawnPlanetPrototype?
     local p = data.raw.planet[pname]
     if p then
       p.hidden = true
@@ -1011,6 +1026,7 @@ if hide_vanilla then
 
   local edge_template = data.raw["space-connection"]["aquilo-solar-system-edge"]
   if edge_template and not data.raw["space-connection"]["nr-nauvis-solar-system-edge"] then
+    ---@type RedrawnSpaceConnectionPrototype
     local conn = table.deepcopy(edge_template)
     conn.name = "nr-nauvis-solar-system-edge"
     conn.from = "nauvis"

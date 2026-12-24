@@ -60,6 +60,10 @@ local BUILDING_RULES = {
     prefixes = BIOME_TILES.gleba,
     label = "Nur auf Gleba-Boden oder Sumpf-Fundament baubar!",
   },
+  ["biolab"] = {
+    prefixes = BIOME_TILES.gleba,
+    label = "Nur auf Gleba-Boden oder Sumpf-Fundament baubar!",
+  },
   ["electromagnetic-plant"] = {
     prefixes = BIOME_TILES.fulgora,
     label = "Nur auf Fulgora-Boden oder Ölmeer-Fundament baubar!",
@@ -171,7 +175,10 @@ script.on_event(defines.events.on_biter_base_built, function(event)
   local surface = entity.surface
   if surface.name ~= "nauvis" then return end
 
-  local tile = surface.get_tile(entity.position)
+  local pos = entity.position
+  local x, y = pos.x or pos[1], pos.y or pos[2]
+  if not x or not y then return end
+  local tile = surface.get_tile(math.floor(x), math.floor(y))
   if not tile or not tile.valid then return end
 
   local name = entity.name

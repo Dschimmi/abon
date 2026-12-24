@@ -1,4 +1,16 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.9.1
+Date: 2026-12-24
+  Features:
+    - Restricted the Biolab on Nauvis to Gleba biome ground (including artificial/overgrown soils and foundation on Gleba wetlands, with full quality refund and ghost rejection).
+  Changes:
+    - Declared 9 verified incompatible mods as conflicts in info.json (quirkycat_everything_on_nauvis, EverythingOnNauvis, EverythingOnNauvis-morganc, EON-FulgoraDiscovered, SpaceAgeWithoutSpace, NauvisWithEverything, onlyNauvis, SpaceAgeLite, gz-terra).
+  Bugfixes:
+    - Updated crushing recipe checks to use Factorio 2.1's recipe.categories array via a shared recipe_has_category helper instead of the removed recipe.category field.
+    - Updated on_biter_base_built tile lookup in control.lua to pass integer coordinates with a nil guard for strict API compatibility.
+  Modding:
+    - Added EmmyLua subclass annotations for Redrawn Space Connections compatibility fields (redrawn_connections_exclude, redrawn_connections_keep) so all files pass static analysis cleanly without disabling diagnostics.
+---------------------------------------------------------------------------------------------------
 Version: 0.9.0
 Date: 2026-12-24
   Major Features:
