@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.9.2
+Date: 2026-12-24
+  Changes:
+    - Decoupled the five planet-science entry technologies (agriculture, calcite-processing, heating-tower, recycling, tungsten-carbide) from space-platform-thruster and moved them directly behind space-science-pack when nr-hide-vanilla-planets is enabled (stationary space platform without thrusters is sufficient).
+    - Automatically hides both vanilla lightning attractors (lightning-rod and lightning-collector, including items, recipes, recycling recipes, and the lightning-collector technology) when nr-hide-vanilla-planets is enabled and no active planet defines lightning_properties, unless referenced by a visible mod recipe. Modded lightning attractors and fulgoran-ruin-attractor remain untouched.
+---------------------------------------------------------------------------------------------------
 Version: 0.9.1
 Date: 2026-12-24
   Features:

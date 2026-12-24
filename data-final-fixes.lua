@@ -1060,9 +1060,46 @@ if hide_vanilla then
     ["planet-discovery-aquilo"] = "lithium-processing",
   }
 
-  local SPECIFIC_RECIPE_TARGET = {
-    ["lightning-rod"] = "recycling",
+  -- Prüfen, ob mindestens ein aktiver (nicht versteckter) Planet Blitze besitzt
+  local has_active_lightning_planet = false
+  for _, planet in pairs(data.raw.planet or {}) do
+    if not planet.hidden and planet.lightning_properties ~= nil then
+      has_active_lightning_planet = true
+      break
+    end
+  end
+
+  local VANILLA_LIGHTNING_NAMES = {
+    ["lightning-rod"] = true,
+    ["lightning-collector"] = true,
   }
+  local VANILLA_LIGHTNING_RECIPES = {
+    ["lightning-rod"] = true,
+    ["lightning-collector"] = true,
+    ["lightning-rod-recycling"] = true,
+    ["lightning-collector-recycling"] = true,
+  }
+
+  local hide_vanilla_lightning = not has_active_lightning_planet
+  if hide_vanilla_lightning then
+    -- Sicherheitsprüfung: Vanilla-Blitzableiter nicht verstecken, falls ein sichtbares Mod-Rezept sie als Zutat braucht
+    for rname, recipe in pairs(data.raw.recipe or {}) do
+      if not recipe.hidden and not VANILLA_LIGHTNING_RECIPES[rname] and recipe.ingredients then
+        for _, ing in ipairs(recipe.ingredients) do
+          if VANILLA_LIGHTNING_NAMES[ing.name] then
+            hide_vanilla_lightning = false
+            break
+          end
+        end
+      end
+      if not hide_vanilla_lightning then break end
+    end
+  end
+
+  local SPECIFIC_RECIPE_TARGET = {}
+  if not hide_vanilla_lightning then
+    SPECIFIC_RECIPE_TARGET["lightning-rod"] = "recycling"
+  end
 
   local function add_effect_unique(target_tech, eff)
     if not target_tech then return false end
@@ -1091,6 +1128,8 @@ if hide_vanilla then
       for _, eff in ipairs(tech.effects or {}) do
         if eff.type == "unlock-space-location" and FOREIGN_PLANETS[eff.space_location] then
           -- Reiseziel-Freischaltung entfernen, da Planet versteckt ist
+        elseif hide_vanilla_lightning and eff.type == "unlock-recipe" and VANILLA_LIGHTNING_NAMES[eff.recipe] then
+          -- Vanilla-Blitzableiter entfernen, da keine aktive Oberfläche Blitze besitzt
         elseif eff.type == "unlock-travel-to-space-platforms" then
           if not add_effect_unique(data.raw.technology["space-platform-thruster"], eff) then
             table.insert(kept_effects, eff)
@@ -1112,6 +1151,35 @@ if hide_vanilla then
         tech.hidden = true
         hidden_discovery_techs[tech_name] = tech.prerequisites or {}
       end
+    end
+  end
+
+  -- Beide Vanilla-Blitzableiter sauber ausblenden, falls keine aktive Blitz-Oberfläche existiert
+  if hide_vanilla_lightning then
+    for lname, _ in pairs(VANILLA_LIGHTNING_NAMES) do
+      local attractor = data.raw["lightning-attractor"] and data.raw["lightning-attractor"][lname]
+      if attractor then attractor.hidden = true end
+      local item = data.raw.item and data.raw.item[lname]
+      if item then item.hidden = true end
+    end
+    for rname, _ in pairs(VANILLA_LIGHTNING_RECIPES) do
+      local recipe = data.raw.recipe and data.raw.recipe[rname]
+      if recipe then recipe.hidden = true end
+    end
+    local recycling_tech = data.raw.technology and data.raw.technology["recycling"]
+    if recycling_tech and recycling_tech.effects then
+      local kept_rec_effects = {}
+      for _, eff in ipairs(recycling_tech.effects) do
+        if not (eff.type == "unlock-recipe" and VANILLA_LIGHTNING_RECIPES[eff.recipe]) then
+          table.insert(kept_rec_effects, eff)
+        end
+      end
+      recycling_tech.effects = kept_rec_effects
+    end
+    local lc_tech = data.raw.technology and data.raw.technology["lightning-collector"]
+    if lc_tech then
+      lc_tech.hidden = true
+      hidden_discovery_techs["lightning-collector"] = lc_tech.prerequisites or {}
     end
   end
 
@@ -1138,6 +1206,37 @@ if hide_vanilla then
       end
       if changed then
         tech.prerequisites = new_prereqs
+      end
+    end
+  end
+
+  -- Planeten-Science-Einstiege von space-platform-thruster auf space-science-pack umhängen
+  -- (stationäre Raumplattform ohne Triebwerke reicht aus)
+  local PLANET_ENTRY_TECHS = {
+    "agriculture",
+    "calcite-processing",
+    "heating-tower",
+    "recycling",
+    "tungsten-carbide",
+  }
+  if data.raw.technology["space-science-pack"] then
+    for _, tname in ipairs(PLANET_ENTRY_TECHS) do
+      local tech = data.raw.technology[tname]
+      if tech and tech.prerequisites then
+        local new_prereqs = {}
+        local seen = {}
+        local changed = false
+        for _, pre in ipairs(tech.prerequisites) do
+          local mapped = (pre == "space-platform-thruster") and "space-science-pack" or pre
+          if mapped ~= pre then changed = true end
+          if mapped ~= tname and not seen[mapped] then
+            seen[mapped] = true
+            table.insert(new_prereqs, mapped)
+          end
+        end
+        if changed then
+          tech.prerequisites = new_prereqs
+        end
       end
     end
   end
