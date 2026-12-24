@@ -1,0 +1,21 @@
+---------------------------------------------------------------------------------------------------
+Version: 0.9.0
+Date: 2026-12-24
+  Major Features:
+    - Initial pre-release of ABON – All Biomes on Nauvis for Factorio 2.1 (Space Age).
+    - Integrates Vulcanus (South), Gleba (East), Fulgora (West), and Aquilo (North) as distant, organically scattered biome islands on Nauvis.
+    - Uses a rotated, staggered hex cell-center model with organically warped 45-degree quadrant borders so biome islands spawn whole without sliced slivers or cityblock lanes.
+    - Supports two scale tiers: compact inner biome islands and larger outer mega biome islands (configurable distance, 0 to disable), both scaling with distance (+10% per 1,000 tiles by default).
+  Features:
+    - Strict biome separation for tiles, ores, fluids, trees, plants, decoratives, and enemies (including implicit autoplace.control and tile_restriction prototypes).
+    - Configurable ore safety margin protecting both foreign and Nauvis resources outside the starting zone from being cut off at biome borders.
+    - Configurable land/ocean share for Aquilo and Fulgora biome islands without modifying the standalone planets.
+    - Demolisher territories restricted exclusively to Vulcanus biome islands with multiple sub-territories on larger islands and distance scaling starting beyond the starting zone.
+    - Runtime expansion guard on Nauvis preventing biters and pentapods from establishing expansion nests across biome borders.
+    - Restricts the Foundry, Agricultural Tower, Biochamber, Electromagnetic Plant, and Cryogenic Plant on Nauvis to their native biome ground (inspecting up to two hidden tile layers under concrete, foundation, and ice platforms; refunds misplaced items with quality).
+    - Blocks ground movement (players on foot, biters, cars, tanks) on oil oceans and ammoniacal oceans while preserving Mech Armor flight, foundations, ice platforms, offshore pumps, elevated rails, and passable Gleba swamps.
+    - Optionally hides Vulcanus, Gleba, Fulgora, and Aquilo while preserving modded planets, adding a direct Nauvis to Solar System Edge route for Space Science and Promethium, and cleanly relocating affected tech unlocks.
+    - Strictly preserves space-platform-only requirements (gravity == 0 and pressure == 0) while optionally allowing crushers on Nauvis and reverting the Factorio 2.1 quality module nerf on asteroid reprocessing recipes.
+    - Adds 13 startup settings and a thoroughly documented config.lua with 22 advanced tuning parameters.
+  Locale:
+    - Added full English (en), German (de), and Polish (pl) translations.
