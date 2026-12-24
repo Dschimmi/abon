@@ -1,15 +1,6 @@
 data:extend({
   {
     type = "int-setting",
-    name = "nr-biome-distance-percent",
-    setting_type = "startup",
-    default_value = 100,
-    minimum_value = 25,
-    maximum_value = 600,
-    order = "a-a"
-  },
-  {
-    type = "int-setting",
     name = "nr-biome-scale",
     setting_type = "startup",
     default_value = 1000,

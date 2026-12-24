@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.9.4
+Date: 2026-12-24
+  Changes:
+    - Scaled all biome island geometry (pure Nauvis buffer, inner zone width, grid spacing, radii, warps, ore safety margin, distance growth, and Demolisher sub-territories) linearly with the vanilla starting area slider (starting_area_radius / 150, with a 0.05 lower safety bound) while keeping world resource and terrain density unscaled.
+    - Set the pure Nauvis buffer at 100% starting area to 2,500 tiles beyond the vanilla starting area radius (150 + 2,500 = 2,650 tiles from spawn).
+    - Removed the now-obsolete nr-biome-distance-percent startup setting.
+  Locale:
+    - Removed nr-biome-distance-percent from English, German, and Polish translations, clarified linear scaling with the vanilla starting area slider, and corrected nr-outer-mega-distance to describe the 2x mega grid (up to ~1,440 tiles wide at 1000 spacing and 100% starting area).
+---------------------------------------------------------------------------------------------------
 Version: 0.9.3
 Date: 2026-12-24
   Bugfixes:

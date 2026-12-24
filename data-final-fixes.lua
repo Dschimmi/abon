@@ -3,10 +3,11 @@ local cfg = require("config")
 local nauvis = data.raw.planet and data.raw.planet.nauvis
 if not nauvis or not nauvis.map_gen_settings then return end
 
--- Basiswert: 100 % = 2500 Tiles
+-- Basiswerte bei Vanilla-Startgebiet = 100 % (live gemessener starting_area_radius = 150 Tiles):
+-- 0..150 = Vanilla-Startgebiet, 150..2650 = 2.500 Tiles reines Nauvis (skaliert linear via nr_start_scale)
+local BASE_START_AREA_RADIUS = 150
 local BASE_DISTANCE_TILES = 2500
-local dist_percent = settings.startup["nr-biome-distance-percent"].value
-local base_dist = math.floor(BASE_DISTANCE_TILES * (dist_percent / 100))
+local base_dist = BASE_START_AREA_RADIUS + BASE_DISTANCE_TILES
 local biome_scale = settings.startup["nr-biome-scale"].value
 local foreign_density = settings.startup["nr-foreign-biome-density"].value / 100
 local nauvis_share = 1 - foreign_density
@@ -147,45 +148,64 @@ local in_biome_def = biome_from_center_expr("nr_in_cx", "nr_in_cy")
 local mg_biome_def = biome_from_center_expr("nr_mg_cx", "nr_mg_cy")
 
 data:extend({
-  -- Referenz-Distanz ab Startgrenze (u. a. für Demolisher-Größen-Skalierung)
+  -- Linearer Skalierungsfaktor aus Vanillas Startgebiet-Slider (100 % = 150 Tiles)
+  -- Schutz max(0.05, ...) verhindert Division durch 0 bei extremen Mod-Werten
+  {
+    type = "noise-expression",
+    name = "nr_start_scale",
+    expression = "max(0.05, starting_area_radius / " .. tostring(BASE_START_AREA_RADIUS) .. ")"
+  },
+  -- Skalierte Koordinaten für die gesamte Biom-Geometrie (Ressourcen/Terrain bleiben unskaliert!)
+  {
+    type = "noise-expression",
+    name = "nr_sx",
+    expression = "x / nr_start_scale"
+  },
+  {
+    type = "noise-expression",
+    name = "nr_sy",
+    expression = "y / nr_start_scale"
+  },
+
+  -- Referenz-Distanz ab Startgrenze im skalierten Raum (u. a. für Demolisher-Größen-Skalierung)
   {
     type = "noise-expression",
     name = "nr_d_start",
-    expression = "distance - " .. tostring(base_dist)
+    expression = "((nr_sx^2 + nr_sy^2)^0.5) - " .. tostring(base_dist)
   },
 
-  -- Gedrehte Weltkoordinaten (bricht waagerechte/senkrechte Cityblock-Gassen)
+  -- Gedrehte Koordinaten (bricht waagerechte/senkrechte Cityblock-Gassen)
   {
     type = "noise-expression",
     name = "nr_rx",
-    expression = "x * " .. cos_r_str .. " - y * " .. sin_r_str
+    expression = "nr_sx * " .. cos_r_str .. " - nr_sy * " .. sin_r_str
   },
   {
     type = "noise-expression",
     name = "nr_ry",
-    expression = "x * " .. sin_r_str .. " + y * " .. cos_r_str
+    expression = "nr_sx * " .. sin_r_str .. " + nr_sy * " .. cos_r_str
   },
 
   -- Organisch verzerrte Koordinaten im gedrehten Rasterraum
   {
     type = "noise-expression",
     name = "nr_wx",
-    expression = "nr_rx + basis_noise{x = x, y = y, seed0 = map_seed, seed1 = 1101, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}"
+    expression = "nr_rx + basis_noise{x = nr_sx, y = nr_sy, seed0 = map_seed, seed1 = 1101, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}"
   },
   {
     type = "noise-expression",
     name = "nr_wy",
-    expression = "nr_ry + basis_noise{x = x, y = y, seed0 = map_seed, seed1 = 2202, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}"
+    expression = "nr_ry + basis_noise{x = nr_sx, y = nr_sy, seed0 = map_seed, seed1 = 2202, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}"
   },
   {
     type = "noise-expression",
     name = "nr_mega_wx",
-    expression = "nr_rx + basis_noise{x = x, y = y, seed0 = map_seed, seed1 = 1201, input_scale = 1/" .. tostring(mega_warp_scale) .. ", output_scale = " .. tostring(mega_warp_amp) .. "}"
+    expression = "nr_rx + basis_noise{x = nr_sx, y = nr_sy, seed0 = map_seed, seed1 = 1201, input_scale = 1/" .. tostring(mega_warp_scale) .. ", output_scale = " .. tostring(mega_warp_amp) .. "}"
   },
   {
     type = "noise-expression",
     name = "nr_mega_wy",
-    expression = "nr_ry + basis_noise{x = x, y = y, seed0 = map_seed, seed1 = 2302, input_scale = 1/" .. tostring(mega_warp_scale) .. ", output_scale = " .. tostring(mega_warp_amp) .. "}"
+    expression = "nr_ry + basis_noise{x = nr_sx, y = nr_sy, seed0 = map_seed, seed1 = 2302, input_scale = 1/" .. tostring(mega_warp_scale) .. ", output_scale = " .. tostring(mega_warp_amp) .. "}"
   },
 
   -- ----------------------- INNERE BIOM-INSELN (Hex-Versatz) -----------------
@@ -849,12 +869,14 @@ if vulcanus_ts and vulcanus_ts.units and #vulcanus_ts.units > 0 and not nauvis_m
       local_expressions = {
         nr_tx = "x + 16",
         nr_ty = "y + 16",
-        nr_t_rx = "nr_tx * " .. cos_r_str .. " - nr_ty * " .. sin_r_str,
-        nr_t_ry = "nr_tx * " .. sin_r_str .. " + nr_ty * " .. cos_r_str,
-        nr_t_wx = "nr_t_rx + basis_noise{x = nr_tx, y = nr_ty, seed0 = map_seed, seed1 = 1101, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}",
-        nr_t_wy = "nr_t_ry + basis_noise{x = nr_tx, y = nr_ty, seed0 = map_seed, seed1 = 2202, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}",
-        nr_t_mwx = "nr_t_rx + basis_noise{x = nr_tx, y = nr_ty, seed0 = map_seed, seed1 = 1201, input_scale = 1/" .. tostring(mega_warp_scale) .. ", output_scale = " .. tostring(mega_warp_amp) .. "}",
-        nr_t_mwy = "nr_t_ry + basis_noise{x = nr_tx, y = nr_ty, seed0 = map_seed, seed1 = 2302, input_scale = 1/" .. tostring(mega_warp_scale) .. ", output_scale = " .. tostring(mega_warp_amp) .. "}",
+        nr_t_sx = "nr_tx / nr_start_scale",
+        nr_t_sy = "nr_ty / nr_start_scale",
+        nr_t_rx = "nr_t_sx * " .. cos_r_str .. " - nr_t_sy * " .. sin_r_str,
+        nr_t_ry = "nr_t_sx * " .. sin_r_str .. " + nr_t_sy * " .. cos_r_str,
+        nr_t_wx = "nr_t_rx + basis_noise{x = nr_t_sx, y = nr_t_sy, seed0 = map_seed, seed1 = 1101, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}",
+        nr_t_wy = "nr_t_ry + basis_noise{x = nr_t_sx, y = nr_t_sy, seed0 = map_seed, seed1 = 2202, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}",
+        nr_t_mwx = "nr_t_rx + basis_noise{x = nr_t_sx, y = nr_t_sy, seed0 = map_seed, seed1 = 1201, input_scale = 1/" .. tostring(mega_warp_scale) .. ", output_scale = " .. tostring(mega_warp_amp) .. "}",
+        nr_t_mwy = "nr_t_ry + basis_noise{x = nr_t_sx, y = nr_t_sy, seed0 = map_seed, seed1 = 2302, input_scale = 1/" .. tostring(mega_warp_scale) .. ", output_scale = " .. tostring(mega_warp_amp) .. "}",
 
         -- Innere Vulcanus-Biom-Inseln (Hex-Versatz, 16 Tiles Sicherheitsabstand zum Rand)
         nr_gy = "floor(nr_t_wy / " .. tostring(inner_scale) .. ")",
