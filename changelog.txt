@@ -1,4 +1,15 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.9.5
+Date: 2026-12-24
+  Features:
+    - Added seamless mega biome super-cells when mega biome islands are active (nr-outer-mega-distance > 0): same-biome mega islands now grow past cell boundaries (up to a 0.70 7-hex-cell radius cap) and merge cleanly, including seamless ore safety margins inside merged super-cells while preserving borders against different biomes and Nauvis.
+    - Added radial distance scaling (log2-based) when mega biome islands are disabled (nr-outer-mega-distance == 0): both inner island size and center-to-center spacing scale proportionally up to nr-island-max-growth-percent, making distant islands larger and rarer while mathematically preventing overlaps.
+    - Synchronized Vulcanus Demolisher territories with both mega super-cells and radial scaling without mega biome islands.
+  Changes:
+    - Updated mega_max_radius_ratio comments in config.lua to document the 0.70 7-hex-cell cap used by mega super-cells.
+  Modding:
+    - Added AbonConfig EmmyLua class and field annotations in config.lua and data-final-fixes.lua (plus a nil-guard in register_hex7_layer) so all files remain warning-free without disabling diagnostics.
+---------------------------------------------------------------------------------------------------
 Version: 0.9.4
 Date: 2026-12-24
   Changes:

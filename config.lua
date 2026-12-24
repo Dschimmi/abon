@@ -8,6 +8,30 @@
 -- Änderungen wirken nur auf NEU generierte Chunks (oder neue Karten).
 -- ============================================================================
 
+---@class AbonConfig
+---@field aquilo_elev_base number
+---@field aquilo_elev_per_pct number
+---@field aquilo_elev_ref_pct number
+---@field fulgora_elev_base number
+---@field fulgora_elev_per_pct number
+---@field fulgora_elev_ref_pct number
+---@field mega_scale_factor number
+---@field mega_base_radius_ratio number
+---@field mega_max_radius_ratio number
+---@field mega_nauvis_share_factor number
+---@field raster_rotation_deg number
+---@field inner_jitter number
+---@field mega_jitter number
+---@field inner_warp_scale_ratio number
+---@field mega_warp_scale_ratio number
+---@field inner_warp_amp_ratio number
+---@field mega_warp_amp_ratio number
+---@field quadrant_warp_scale_ratio number
+---@field quadrant_warp_amp_ratio number
+---@field demolisher_grid_factor number
+---@field protect_nauvis_ores boolean
+---@field block_oil_and_ammoniacal_oceans boolean
+---@type AbonConfig
 return {
 
   -- --------------------------------------------------------------------------
@@ -57,11 +81,12 @@ return {
   -- Sinnvoller Bereich: 0.20 bis 0.34.
   mega_base_radius_ratio = 0.31,
 
-  -- Absoluter Maximalradius einer Mega-Biom-Insel (Schutz vor Zell-Clipping).
-  -- Auch wenn der Wachstumsfaktor (+10 % / 1000 Tiles) weiter steigt, wird der
-  -- Radius hier gedeckelt, damit keine Mega-Insel ihre Nachbarzelle anschneidet.
-  -- Beispiel: 0.36 * 2000 = 720 Tiles Radius (~1440 Tiles Durchmesser).
-  -- Warnung: Zusammen mit mega_jitter sollte gelten: mega_max_radius_ratio + mega_jitter <= 0.49
+  -- Hinweis: Im aktuellen Super-Zellen-Modus (7-Hex-Zellen-Feld) wird der
+  -- Maximalradius der Mega-Biom-Inseln über den internen Deckel
+  -- SUPERCELL_MAX_RADIUS_RATIO = 0.70 in data-final-fixes.lua begrenzt, sodass
+  -- gleichartige Mega-Inseln über Zellgrenzen hinweg verschmelzen können.
+  -- Dieser Wert bleibt vorerst nur aus Kompatibilitätsgründen erhalten und
+  -- hat aktuell keine direkte Wirkung auf die Kartengenerierung.
   mega_max_radius_ratio = 0.36,
 
   -- Anteil der Mega-Zellen, die leer (= reines Nauvis) bleiben, relativ zur

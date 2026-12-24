@@ -1,3 +1,4 @@
+---@type AbonConfig
 local cfg = require("config")
 
 local nauvis = data.raw.planet and data.raw.planet.nauvis
@@ -208,197 +209,411 @@ data:extend({
     expression = "nr_ry + basis_noise{x = nr_sx, y = nr_sy, seed0 = map_seed, seed1 = 2302, input_scale = 1/" .. tostring(mega_warp_scale) .. ", output_scale = " .. tostring(mega_warp_amp) .. "}"
   },
 
-  -- ----------------------- INNERE BIOM-INSELN (Hex-Versatz) -----------------
-  {
-    type = "noise-expression",
-    name = "nr_in_gy",
-    expression = "floor(nr_wy / " .. tostring(inner_scale) .. ")"
-  },
-  {
-    type = "noise-expression",
-    name = "nr_in_row_shift",
-    expression = "(nr_in_gy - 2 * floor(nr_in_gy / 2)) * " .. tostring(inner_scale * 0.5)
-  },
-  {
-    type = "noise-expression",
-    name = "nr_in_gx",
-    expression = "floor((nr_wx - nr_in_row_shift) / " .. tostring(inner_scale) .. ")"
-  },
-  {
-    type = "noise-expression",
-    name = "nr_in_rcx",
-    expression = "(nr_in_gx + 0.5 + (nr_h_jx - 0.5) * " .. tostring(2 * inner_jitter) .. ") * " .. tostring(inner_scale) .. " + nr_in_row_shift",
-    local_expressions = {
-      nr_h_jx = cell_hash_expr("nr_in_gx", "nr_in_gy", inner_scale, 3101),
+  })
+
+-- Hilfsfunktionen für das 7-Hex-Zellen-Feld (Zelle + 6 direkte Hex-Nachbarn)
+-- Ermöglicht nahtlose Super-Zellen (gleiche Biom-ID) und sauberen Abstandsschutz.
+local SUPERCELL_MAX_RADIUS_RATIO = 0.70
+
+local function max_chain(list)
+  local acc = list[1]
+  for i = 2, #list do
+    acc = "max(" .. acc .. ", " .. list[i] .. ")"
+  end
+  return acc
+end
+
+local HEX7_OFFSETS = {
+  { dy = 0,  dx0 = 0,  dx_odd = 0 },   -- eigene Zelle
+  { dy = 0,  dx0 = -1, dx_odd = 0 },   -- West
+  { dy = 0,  dx0 = 1,  dx_odd = 0 },   -- Ost
+  { dy = -1, dx0 = -1, dx_odd = 1 },   -- Nordwest
+  { dy = -1, dx0 = 0,  dx_odd = 1 },   -- Nordost
+  { dy = 1,  dx0 = -1, dx_odd = 1 },   -- Südwest
+  { dy = 1,  dx0 = 0,  dx_odd = 1 },   -- Südost
+}
+
+local function register_hex7_layer(prefix, wx_name, wy_name, scale_val, jitter_val, base_r, max_r, share_val, seed_base, opts)
+  local new_exprs = {}
+  local added_names = {}
+  local margin_by_biome = { {}, {}, {}, {} }
+
+  local function push_expr(name, expression, locals)
+    local def = {
+      type = "noise-expression",
+      name = name,
+      expression = expression,
     }
-  },
-  {
-    type = "noise-expression",
-    name = "nr_in_rcy",
-    expression = "(nr_in_gy + 0.5 + (nr_h_jy - 0.5) * " .. tostring(2 * inner_jitter) .. ") * " .. tostring(inner_scale),
-    local_expressions = {
-      nr_h_jy = cell_hash_expr("nr_in_gx", "nr_in_gy", inner_scale, 3102),
-    }
-  },
-  -- Zurück in echte Weltkoordinaten drehen (damit N/S/W/O exakt stimmen!)
-  {
-    type = "noise-expression",
-    name = "nr_in_cx",
-    expression = "nr_in_rcx * " .. cos_r_str .. " + nr_in_rcy * " .. sin_r_str
-  },
-  {
-    type = "noise-expression",
-    name = "nr_in_cy",
-    expression = "-nr_in_rcx * " .. sin_r_str .. " + nr_in_rcy * " .. cos_r_str
-  },
-  {
-    type = "noise-expression",
-    name = "nr_in_r",
-    expression = "min(" .. tostring(inner_max_radius) .. ", " .. tostring(inner_base_radius) .. " * nr_growth * (0.78 + 0.44 * nr_h_r))",
-    local_expressions = {
-      nr_h_r = cell_hash_expr("nr_in_gx", "nr_in_gy", inner_scale, 3103),
-      nr_cdist = "(nr_in_cx^2 + nr_in_cy^2)^0.5",
+    if locals then def.local_expressions = locals end
+    table.insert(new_exprs, def)
+    table.insert(added_names, name)
+  end
+
+  push_expr(prefix .. "_bgy", "floor(" .. wy_name .. " / " .. tostring(scale_val) .. ")")
+  push_expr(prefix .. "_bodd", prefix .. "_bgy - 2 * floor(" .. prefix .. "_bgy / 2)")
+  push_expr(prefix .. "_bgx", "floor((" .. wx_name .. " - " .. prefix .. "_bodd * " .. tostring(scale_val * 0.5) .. ") / " .. tostring(scale_val) .. ")")
+
+  for idx, off in ipairs(HEX7_OFFSETS) do
+    local s = prefix .. "_c" .. tostring(idx)
+    local gy_expr = "(" .. prefix .. "_bgy + (" .. tostring(off.dy) .. "))"
+    local gx_expr = (off.dx_odd ~= 0)
+      and ("(" .. prefix .. "_bgx + " .. prefix .. "_bodd + (" .. tostring(off.dx0) .. "))")
+      or ("(" .. prefix .. "_bgx + (" .. tostring(off.dx0) .. "))")
+
+    local min_cdist_expr = opts.min_cdist_is_outer
+      and ("(" .. tostring(outer_ring_dist) .. " + nr_r * 0.5)")
+      or ("(" .. tostring(base_dist) .. " + nr_r)")
+    local max_cdist_guard = opts.max_cdist_limit
+      and (" * (nr_cdist < (" .. tostring(outer_ring_dist) .. " - nr_r * 0.5))")
+      or ""
+    local border_guard = opts.avoid_other_biomes_border
+      and " * ((abs(abs(nr_qcy) - abs(nr_qcx)) * 0.7071) >= (nr_r * 1.4 + 40))"
+      or ""
+
+    local locals = {
+      nr_gx = gx_expr,
+      nr_gy = gy_expr,
+      nr_shift = "(nr_gy - 2 * floor(nr_gy / 2)) * " .. tostring(scale_val * 0.5),
+      nr_rcx = "(nr_gx + 0.5 + (" .. cell_hash_expr("nr_gx", "nr_gy", scale_val, seed_base + 1) .. " - 0.5) * " .. tostring(2 * jitter_val) .. ") * " .. tostring(scale_val) .. " + nr_shift",
+      nr_rcy = "(nr_gy + 0.5 + (" .. cell_hash_expr("nr_gx", "nr_gy", scale_val, seed_base + 2) .. " - 0.5) * " .. tostring(2 * jitter_val) .. ") * " .. tostring(scale_val),
+      nr_cx = "nr_rcx * " .. cos_r_str .. " + nr_rcy * " .. sin_r_str,
+      nr_cy = "-nr_rcx * " .. sin_r_str .. " + nr_rcy * " .. cos_r_str,
+      nr_cdist = "(nr_cx^2 + nr_cy^2)^0.5",
       nr_growth = "min(" .. tostring(island_max_growth) .. ", 1 + " .. tostring(island_growth_per_1000) .. " * max(0, nr_cdist - " .. tostring(base_dist) .. ") / 1000)",
+      nr_r = "min(" .. tostring(max_r) .. ", " .. tostring(base_r) .. " * nr_growth * (0.78 + 0.44 * " .. cell_hash_expr("nr_gx", "nr_gy", scale_val, seed_base + 3) .. "))",
+      nr_d = "((" .. wx_name .. " - nr_rcx)^2 + (" .. wy_name .. " - nr_rcy)^2)^0.5",
+      nr_qcx = "nr_cx + basis_noise{x = nr_cx, y = nr_cy, seed0 = map_seed, seed1 = 5101, input_scale = 1/" .. tostring(quad_warp_scale) .. ", output_scale = " .. tostring(quad_warp_amp) .. "}",
+      nr_qcy = "nr_cy + basis_noise{x = nr_cx, y = nr_cy, seed0 = map_seed, seed1 = 5102, input_scale = 1/" .. tostring(quad_warp_scale) .. ", output_scale = " .. tostring(quad_warp_amp) .. "}",
+      nr_valid = "(nr_cdist >= " .. min_cdist_expr .. ")" .. max_cdist_guard .. border_guard .. " * (" .. cell_hash_expr("nr_gx", "nr_gy", scale_val, seed_base + 4) .. " >= " .. tostring(share_val) .. ")",
     }
-  },
-  {
-    type = "noise-expression",
-    name = "nr_in_d",
-    expression = "((nr_wx - nr_in_rcx)^2 + (nr_wy - nr_in_rcy)^2)^0.5"
-  },
-  {
-    type = "noise-expression",
-    name = "nr_in_valid",
-    expression = "(nr_in_cdist >= (" .. tostring(base_dist) .. " + nr_in_r))" .. in_outer_limit_expr .. " * (nr_in_h_spawn >= " .. tostring(nauvis_share) .. ")",
-    local_expressions = {
-      nr_in_cdist = "(nr_in_cx^2 + nr_in_cy^2)^0.5",
-      nr_in_h_spawn = cell_hash_expr("nr_in_gx", "nr_in_gy", inner_scale, 3104),
-    }
-  },
-  {
-    type = "noise-expression",
-    name = "nr_in_biome",
-    expression = in_biome_def.expression,
-    local_expressions = in_biome_def.local_expressions,
-  },
-  {
-    type = "noise-expression",
-    name = "nr_in_hit",
-    expression = "nr_in_valid * (nr_in_d <= nr_in_r)"
-  },
 
-  -- ----------------------- ÄUSSERE MEGA-BIOM-INSELN (Hex-Versatz) -----------
-  {
-    type = "noise-expression",
-    name = "nr_mg_gy",
-    expression = "floor(nr_mega_wy / " .. tostring(mega_scale) .. ")"
-  },
-  {
-    type = "noise-expression",
-    name = "nr_mg_row_shift",
-    expression = "(nr_mg_gy - 2 * floor(nr_mg_gy / 2)) * " .. tostring(mega_scale * 0.5)
-  },
-  {
-    type = "noise-expression",
-    name = "nr_mg_gx",
-    expression = "floor((nr_mega_wx - nr_mg_row_shift) / " .. tostring(mega_scale) .. ")"
-  },
-  {
-    type = "noise-expression",
-    name = "nr_mg_rcx",
-    expression = "(nr_mg_gx + 0.5 + (nr_h_mjx - 0.5) * " .. tostring(2 * mega_jitter) .. ") * " .. tostring(mega_scale) .. " + nr_mg_row_shift",
-    local_expressions = {
-      nr_h_mjx = cell_hash_expr("nr_mg_gx", "nr_mg_gy", mega_scale, 4101),
-    }
-  },
-  {
-    type = "noise-expression",
-    name = "nr_mg_rcy",
-    expression = "(nr_mg_gy + 0.5 + (nr_h_mjy - 0.5) * " .. tostring(2 * mega_jitter) .. ") * " .. tostring(mega_scale),
-    local_expressions = {
-      nr_h_mjy = cell_hash_expr("nr_mg_gx", "nr_mg_gy", mega_scale, 4102),
-    }
-  },
-  {
-    type = "noise-expression",
-    name = "nr_mg_cx",
-    expression = "nr_mg_rcx * " .. cos_r_str .. " + nr_mg_rcy * " .. sin_r_str
-  },
-  {
-    type = "noise-expression",
-    name = "nr_mg_cy",
-    expression = "-nr_mg_rcx * " .. sin_r_str .. " + nr_mg_rcy * " .. cos_r_str
-  },
-  {
-    -- Wachstumskonstante (+10 % / 1.000 Tiles) gilt jetzt auch für Mega-Biom-Inseln!
-    type = "noise-expression",
-    name = "nr_mg_r",
-    expression = "min(" .. tostring(mega_max_radius) .. ", " .. tostring(mega_base_radius) .. " * nr_mg_growth * (0.78 + 0.44 * nr_h_mr))",
-    local_expressions = {
-      nr_h_mr = cell_hash_expr("nr_mg_gx", "nr_mg_gy", mega_scale, 4103),
-      nr_mg_cdist = "(nr_mg_cx^2 + nr_mg_cy^2)^0.5",
-      nr_mg_growth = "min(" .. tostring(island_max_growth) .. ", 1 + " .. tostring(island_growth_per_1000) .. " * max(0, nr_mg_cdist - " .. tostring(base_dist) .. ") / 1000)",
-    }
-  },
-  {
-    type = "noise-expression",
-    name = "nr_mg_d",
-    expression = "((nr_mega_wx - nr_mg_rcx)^2 + (nr_mega_wy - nr_mg_rcy)^2)^0.5"
-  },
-  {
-    type = "noise-expression",
-    name = "nr_mg_valid",
-    expression = mg_valid_expr,
-    local_expressions = {
-      nr_mg_cdist = "(nr_mg_cx^2 + nr_mg_cy^2)^0.5",
-      nr_mg_h_spawn = cell_hash_expr("nr_mg_gx", "nr_mg_gy", mega_scale, 4104),
-    }
-  },
-  {
-    type = "noise-expression",
-    name = "nr_mg_biome",
-    expression = mg_biome_def.expression,
-    local_expressions = mg_biome_def.local_expressions,
-  },
-  {
-    type = "noise-expression",
-    name = "nr_mg_hit",
-    expression = "nr_mg_valid * (nr_mg_d <= nr_mg_r)"
-  },
+    push_expr(s .. "_m", "if(nr_valid, nr_r - nr_d, -1000000)", locals)
+    push_expr(s .. "_b", "if(abs(nr_qcy) >= abs(nr_qcx), if(nr_qcy < 0, 4, 1), if(nr_qcx < 0, 3, 2))", {
+      nr_gx = gx_expr,
+      nr_gy = gy_expr,
+      nr_shift = locals.nr_shift,
+      nr_rcx = locals.nr_rcx,
+      nr_rcy = locals.nr_rcy,
+      nr_cx = locals.nr_cx,
+      nr_cy = locals.nr_cy,
+      nr_qcx = locals.nr_qcx,
+      nr_qcy = locals.nr_qcy,
+    })
 
-  -- ----------------------- ERGEBNIS & ERZ-SICHERHEITSSAUM -------------------
-  {
-    -- 0 = Nauvis, 1 = Vulcanus (S), 2 = Gleba (O), 3 = Fulgora (W), 4 = Aquilo (N)
-    type = "noise-expression",
-    name = "nr_biome_id",
-    expression = "if(nr_mg_hit, nr_mg_biome, if(nr_in_hit, nr_in_biome, 0))"
-  },
-  {
-    -- 1, wenn das Tile mind. `ore_margin` Tiles tief innerhalb seiner Biom-Insel liegt
-    type = "noise-expression",
-    name = "nr_ore_safe",
-    expression = "if(nr_mg_hit, (nr_mg_r - nr_mg_d) >= nr_m, if(nr_in_hit, (nr_in_r - nr_in_d) >= nr_m, 0))",
-    local_expressions = {
-      nr_m = tostring(ore_margin),
-    }
-  },
-  {
-    -- 1, wenn ein Nauvis-Tile mind. `ore_margin` Tiles außerhalb aktiver Biom-Inseln liegt
-    type = "noise-expression",
-    name = "nr_nauvis_ore_safe",
-    expression = "if(nr_in_valid, (nr_in_d - nr_in_r) >= nr_m, 1) * if(nr_mg_valid, (nr_mg_d - nr_mg_r) >= nr_m, 1)",
-    local_expressions = {
-      nr_m = tostring(ore_margin),
-    }
-  }
-})
+    for b = 1, 4 do
+      local bucket = margin_by_biome[b]
+      if bucket then
+        table.insert(bucket, "if(" .. s .. "_b == " .. tostring(b) .. ", " .. s .. "_m, -1000000)")
+      end
+    end
+  end
+
+  for b = 1, 4 do
+    push_expr(prefix .. "_bm" .. tostring(b), max_chain(margin_by_biome[b]))
+  end
+  push_expr(prefix .. "_best_m", max_chain({ prefix .. "_bm1", prefix .. "_bm2", prefix .. "_bm3", prefix .. "_bm4" }))
+  push_expr(prefix .. "_biome",
+    "if(" .. prefix .. "_best_m < 0, 0, " ..
+      "if(" .. prefix .. "_best_m == " .. prefix .. "_bm4, 4, " ..
+        "if(" .. prefix .. "_best_m == " .. prefix .. "_bm1, 1, " ..
+          "if(" .. prefix .. "_best_m == " .. prefix .. "_bm3, 3, 2))))")
+  push_expr(prefix .. "_other_m",
+    "if(" .. prefix .. "_biome == 4, " .. max_chain({ prefix .. "_bm1", prefix .. "_bm2", prefix .. "_bm3" }) .. ", " ..
+      "if(" .. prefix .. "_biome == 1, " .. max_chain({ prefix .. "_bm2", prefix .. "_bm3", prefix .. "_bm4" }) .. ", " ..
+        "if(" .. prefix .. "_biome == 3, " .. max_chain({ prefix .. "_bm1", prefix .. "_bm2", prefix .. "_bm4" }) .. ", " ..
+          max_chain({ prefix .. "_bm1", prefix .. "_bm3", prefix .. "_bm4" }) .. ")))")
+  push_expr(prefix .. "_hit", prefix .. "_best_m >= 0")
+
+  data:extend(new_exprs)
+  for _, n in ipairs(added_names) do
+    created_expressions[n] = true
+  end
+end
+
+if mega_enabled then
+  -- Innere Biom-Inseln bleiben kompakt (1-Zellen-Check); Mega-Inseln bilden Super-Zellen (7-Hex-Zellen)
+  local mega_supercell_max_r = math.floor(mega_scale * SUPERCELL_MAX_RADIUS_RATIO)
+  data:extend({
+    {
+      type = "noise-expression",
+      name = "nr_in_gy",
+      expression = "floor(nr_wy / " .. tostring(inner_scale) .. ")"
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_row_shift",
+      expression = "(nr_in_gy - 2 * floor(nr_in_gy / 2)) * " .. tostring(inner_scale * 0.5)
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_gx",
+      expression = "floor((nr_wx - nr_in_row_shift) / " .. tostring(inner_scale) .. ")"
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_rcx",
+      expression = "(nr_in_gx + 0.5 + (nr_h_jx - 0.5) * " .. tostring(2 * inner_jitter) .. ") * " .. tostring(inner_scale) .. " + nr_in_row_shift",
+      local_expressions = {
+        nr_h_jx = cell_hash_expr("nr_in_gx", "nr_in_gy", inner_scale, 3101),
+      }
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_rcy",
+      expression = "(nr_in_gy + 0.5 + (nr_h_jy - 0.5) * " .. tostring(2 * inner_jitter) .. ") * " .. tostring(inner_scale),
+      local_expressions = {
+        nr_h_jy = cell_hash_expr("nr_in_gx", "nr_in_gy", inner_scale, 3102),
+      }
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_cx",
+      expression = "nr_in_rcx * " .. cos_r_str .. " + nr_in_rcy * " .. sin_r_str
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_cy",
+      expression = "-nr_in_rcx * " .. sin_r_str .. " + nr_in_rcy * " .. cos_r_str
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_r",
+      expression = "min(" .. tostring(inner_max_radius) .. ", " .. tostring(inner_base_radius) .. " * nr_growth * (0.78 + 0.44 * nr_h_r))",
+      local_expressions = {
+        nr_h_r = cell_hash_expr("nr_in_gx", "nr_in_gy", inner_scale, 3103),
+        nr_cdist = "(nr_in_cx^2 + nr_in_cy^2)^0.5",
+        nr_growth = "min(" .. tostring(island_max_growth) .. ", 1 + " .. tostring(island_growth_per_1000) .. " * max(0, nr_cdist - " .. tostring(base_dist) .. ") / 1000)",
+      }
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_d",
+      expression = "((nr_wx - nr_in_rcx)^2 + (nr_wy - nr_in_rcy)^2)^0.5"
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_valid",
+      expression = "(nr_in_cdist >= (" .. tostring(base_dist) .. " + nr_in_r))" .. in_outer_limit_expr .. " * (nr_in_h_spawn >= " .. tostring(nauvis_share) .. ")",
+      local_expressions = {
+        nr_in_cdist = "(nr_in_cx^2 + nr_in_cy^2)^0.5",
+        nr_in_h_spawn = cell_hash_expr("nr_in_gx", "nr_in_gy", inner_scale, 3104),
+      }
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_biome",
+      expression = in_biome_def.expression,
+      local_expressions = in_biome_def.local_expressions,
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_hit",
+      expression = "nr_in_valid * (nr_in_d <= nr_in_r)"
+    },
+  })
+
+  register_hex7_layer(
+    "nr_mg", "nr_mega_wx", "nr_mega_wy",
+    mega_scale, mega_jitter, mega_base_radius, mega_supercell_max_r,
+    mega_nauvis_share, 4100,
+    { min_cdist_is_outer = true, max_cdist_limit = false, avoid_other_biomes_border = false }
+  )
+
+  data:extend({
+    {
+      type = "noise-expression",
+      name = "nr_biome_id",
+      expression = "if(nr_mg_hit, nr_mg_biome, if(nr_in_hit, nr_in_biome, 0))"
+    },
+    {
+      type = "noise-expression",
+      name = "nr_ore_safe",
+      expression = "if(nr_mg_hit, (nr_mg_best_m >= nr_m) * (((nr_mg_best_m - nr_mg_other_m) * 0.5) >= nr_m), if(nr_in_hit, (nr_in_r - nr_in_d) >= nr_m, 0))",
+      local_expressions = {
+        nr_m = tostring(ore_margin),
+      }
+    },
+    {
+      type = "noise-expression",
+      name = "nr_nauvis_ore_safe",
+      expression = "if(nr_in_valid, (nr_in_d - nr_in_r) >= nr_m, 1) * (nr_mg_best_m <= (-nr_m))",
+      local_expressions = {
+        nr_m = tostring(ore_margin),
+      }
+    },
+  })
+else
+  -- Option B (ohne Mega-Biome): Radiale Koordinaten-Skalierung (Integral von 1/g(r)).
+  -- Größe UND Mittelpunktabstand wachsen gemeinsam gemäß island_growth_per_1000 bis island_max_growth:
+  -- weiter draußen -> größer & seltener, Überschneidungen mathematisch ausgeschlossen (1-Zellen-Check).
+  local k_val = island_growth_per_1000 / 1000
+  local rad_u_expr = "nr_rad_r"
+  local rad_g_expr = "1"
+  if k_val > 0 and island_max_growth > 1 then
+    local r_cap = base_dist + (island_max_growth - 1) / k_val
+    local u_cap = base_dist + math.log(island_max_growth) / k_val
+    local ln2_over_k = 0.69314718056 / k_val
+    rad_u_expr = "if(nr_rad_r <= " .. tostring(base_dist) .. ", nr_rad_r, " ..
+      "if(nr_rad_r <= " .. string.format("%.4f", r_cap) .. ", " ..
+        tostring(base_dist) .. " + log2(1 + " .. string.format("%.10f", k_val) .. " * (nr_rad_r - " .. tostring(base_dist) .. ")) * " .. string.format("%.6f", ln2_over_k) .. ", " ..
+        string.format("%.4f", u_cap) .. " + (nr_rad_r - " .. string.format("%.4f", r_cap) .. ") / " .. tostring(island_max_growth) .. "))"
+    rad_g_expr = "min(" .. tostring(island_max_growth) .. ", 1 + " .. string.format("%.10f", k_val) .. " * max(0, nr_rad_r - " .. tostring(base_dist) .. "))"
+  end
+
+  data:extend({
+    {
+      type = "noise-expression",
+      name = "nr_rad_r",
+      expression = "(nr_sx^2 + nr_sy^2)^0.5"
+    },
+    {
+      type = "noise-expression",
+      name = "nr_rad_u",
+      expression = rad_u_expr
+    },
+    {
+      type = "noise-expression",
+      name = "nr_rad_g",
+      expression = rad_g_expr
+    },
+    {
+      type = "noise-expression",
+      name = "nr_rad_scale",
+      expression = "if(nr_rad_r > 0.001, nr_rad_u / nr_rad_r, 1)"
+    },
+    {
+      type = "noise-expression",
+      name = "nr_ux",
+      expression = "nr_sx * nr_rad_scale"
+    },
+    {
+      type = "noise-expression",
+      name = "nr_uy",
+      expression = "nr_sy * nr_rad_scale"
+    },
+    {
+      type = "noise-expression",
+      name = "nr_urx",
+      expression = "nr_ux * " .. cos_r_str .. " - nr_uy * " .. sin_r_str
+    },
+    {
+      type = "noise-expression",
+      name = "nr_ury",
+      expression = "nr_ux * " .. sin_r_str .. " + nr_uy * " .. cos_r_str
+    },
+    {
+      type = "noise-expression",
+      name = "nr_uwx",
+      expression = "nr_urx + basis_noise{x = nr_ux, y = nr_uy, seed0 = map_seed, seed1 = 1101, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}"
+    },
+    {
+      type = "noise-expression",
+      name = "nr_uwy",
+      expression = "nr_ury + basis_noise{x = nr_ux, y = nr_uy, seed0 = map_seed, seed1 = 2202, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}"
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_gy",
+      expression = "floor(nr_uwy / " .. tostring(inner_scale) .. ")"
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_row_shift",
+      expression = "(nr_in_gy - 2 * floor(nr_in_gy / 2)) * " .. tostring(inner_scale * 0.5)
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_gx",
+      expression = "floor((nr_uwx - nr_in_row_shift) / " .. tostring(inner_scale) .. ")"
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_rcx",
+      expression = "(nr_in_gx + 0.5 + (nr_h_jx - 0.5) * " .. tostring(2 * inner_jitter) .. ") * " .. tostring(inner_scale) .. " + nr_in_row_shift",
+      local_expressions = {
+        nr_h_jx = cell_hash_expr("nr_in_gx", "nr_in_gy", inner_scale, 3101),
+      }
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_rcy",
+      expression = "(nr_in_gy + 0.5 + (nr_h_jy - 0.5) * " .. tostring(2 * inner_jitter) .. ") * " .. tostring(inner_scale),
+      local_expressions = {
+        nr_h_jy = cell_hash_expr("nr_in_gx", "nr_in_gy", inner_scale, 3102),
+      }
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_cx",
+      expression = "nr_in_rcx * " .. cos_r_str .. " + nr_in_rcy * " .. sin_r_str
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_cy",
+      expression = "-nr_in_rcx * " .. sin_r_str .. " + nr_in_rcy * " .. cos_r_str
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_r",
+      expression = "min(" .. tostring(inner_max_radius) .. ", " .. tostring(inner_base_radius) .. " * (0.78 + 0.44 * nr_h_r))",
+      local_expressions = {
+        nr_h_r = cell_hash_expr("nr_in_gx", "nr_in_gy", inner_scale, 3103),
+      }
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_d",
+      expression = "((nr_uwx - nr_in_rcx)^2 + (nr_uwy - nr_in_rcy)^2)^0.5"
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_valid",
+      expression = "(nr_in_cdist >= (" .. tostring(base_dist) .. " + nr_in_r)) * (nr_in_h_spawn >= " .. tostring(nauvis_share) .. ")",
+      local_expressions = {
+        nr_in_cdist = "(nr_in_cx^2 + nr_in_cy^2)^0.5",
+        nr_in_h_spawn = cell_hash_expr("nr_in_gx", "nr_in_gy", inner_scale, 3104),
+      }
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_biome",
+      expression = in_biome_def.expression,
+      local_expressions = in_biome_def.local_expressions,
+    },
+    {
+      type = "noise-expression",
+      name = "nr_in_hit",
+      expression = "nr_in_valid * (nr_in_d <= nr_in_r)"
+    },
+    {
+      type = "noise-expression",
+      name = "nr_biome_id",
+      expression = "if(nr_in_hit, nr_in_biome, 0)"
+    },
+    {
+      type = "noise-expression",
+      name = "nr_ore_safe",
+      expression = "if(nr_in_hit, (nr_in_r - nr_in_d) * nr_rad_g >= nr_m, 0)",
+      local_expressions = {
+        nr_m = tostring(ore_margin),
+      }
+    },
+    {
+      type = "noise-expression",
+      name = "nr_nauvis_ore_safe",
+      expression = "if(nr_in_valid, (nr_in_d - nr_in_r) * nr_rad_g >= nr_m, 1)",
+      local_expressions = {
+        nr_m = tostring(ore_margin),
+      }
+    },
+  })
+end
 
 for _, n in ipairs({
+  "nr_start_scale", "nr_sx", "nr_sy",
   "nr_d_start", "nr_rx", "nr_ry", "nr_wx", "nr_wy", "nr_mega_wx", "nr_mega_wy",
   "nr_in_gy", "nr_in_row_shift", "nr_in_gx", "nr_in_rcx", "nr_in_rcy", "nr_in_cx", "nr_in_cy",
   "nr_in_r", "nr_in_d", "nr_in_valid", "nr_in_biome", "nr_in_hit",
-  "nr_mg_gy", "nr_mg_row_shift", "nr_mg_gx", "nr_mg_rcx", "nr_mg_rcy", "nr_mg_cx", "nr_mg_cy",
-  "nr_mg_r", "nr_mg_d", "nr_mg_valid", "nr_mg_biome", "nr_mg_hit",
   "nr_biome_id", "nr_ore_safe", "nr_nauvis_ore_safe"
 }) do
   created_expressions[n] = true
@@ -850,73 +1065,118 @@ if vulcanus_ts and vulcanus_ts.units and #vulcanus_ts.units > 0 and not nauvis_m
   -- Exakt synchron zum gedrehten Hex-Zellmitten-Modell aus Abschnitt 1 (Chunk-Mitte +16, +16)
   local demolisher_grid = math.max(256, math.floor(biome_scale * cfg.demolisher_grid_factor))
 
-  local t_in_outer_limit = mega_enabled
-    and (" * (nr_t_in_cdist < (" .. tostring(outer_ring_dist) .. " - nr_t_in_r * 0.5))")
-    or ""
-  local t_mg_valid_expr = mega_enabled
-    and ("(nr_t_mg_cdist >= (" .. tostring(outer_ring_dist) .. " + nr_t_mg_r * 0.5)) * (" .. cell_hash_expr("nr_mgx", "nr_mgy", mega_scale, 4104) .. " >= " .. tostring(mega_nauvis_share) .. ")")
-    or "0"
-
   local idx_expr_name = unique_expr_name("nr_demolisher_territory_index")
   local var_expr_name = unique_expr_name("nr_demolisher_variation")
 
+  if mega_enabled then
+    -- Mega-Super-Zellen (7-Hex-Zellen) und innere Vulcanus-Inseln (1-Zellen-Check), Chunk-Mitte (+16, +16)
+    local t_mega_supercell_max_r = math.floor(mega_scale * SUPERCELL_MAX_RADIUS_RATIO)
+    data:extend({
+      { type = "noise-expression", name = "nr_t_tx",  expression = "x + 16" },
+      { type = "noise-expression", name = "nr_t_ty",  expression = "y + 16" },
+      { type = "noise-expression", name = "nr_t_sx",  expression = "nr_t_tx / nr_start_scale" },
+      { type = "noise-expression", name = "nr_t_sy",  expression = "nr_t_ty / nr_start_scale" },
+      { type = "noise-expression", name = "nr_t_rx",  expression = "nr_t_sx * " .. cos_r_str .. " - nr_t_sy * " .. sin_r_str },
+      { type = "noise-expression", name = "nr_t_ry",  expression = "nr_t_sx * " .. sin_r_str .. " + nr_t_sy * " .. cos_r_str },
+      { type = "noise-expression", name = "nr_t_mwx", expression = "nr_t_rx + basis_noise{x = nr_t_sx, y = nr_t_sy, seed0 = map_seed, seed1 = 1201, input_scale = 1/" .. tostring(mega_warp_scale) .. ", output_scale = " .. tostring(mega_warp_amp) .. "}" },
+      { type = "noise-expression", name = "nr_t_mwy", expression = "nr_t_ry + basis_noise{x = nr_t_sx, y = nr_t_sy, seed0 = map_seed, seed1 = 2302, input_scale = 1/" .. tostring(mega_warp_scale) .. ", output_scale = " .. tostring(mega_warp_amp) .. "}" },
+    })
+
+    register_hex7_layer(
+      "nr_t_mg", "nr_t_mwx", "nr_t_mwy",
+      mega_scale, mega_jitter, mega_base_radius, t_mega_supercell_max_r,
+      mega_nauvis_share, 4100,
+      { min_cdist_is_outer = true, max_cdist_limit = false, avoid_other_biomes_border = false }
+    )
+
+    data:extend({
+      {
+        -- < 0 = kein Territorium; Mega-IDs ab 200.000.001, innere IDs darunter (kollisionsfrei)
+        type = "noise-expression",
+        name = idx_expr_name,
+        expression = "if(nr_t_mg_is_v, 200000001 + floor(nr_t_sub_cell * 10000000), if(nr_t_in_is_v, 1 + floor(nr_t_in_cell * 10000) * 10000 + floor(nr_t_sub_cell * 10000), -1))",
+        local_expressions = {
+          nr_t_wx = "nr_t_rx + basis_noise{x = nr_t_sx, y = nr_t_sy, seed0 = map_seed, seed1 = 1101, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}",
+          nr_t_wy = "nr_t_ry + basis_noise{x = nr_t_sx, y = nr_t_sy, seed0 = map_seed, seed1 = 2202, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}",
+          nr_gy = "floor(nr_t_wy / " .. tostring(inner_scale) .. ")",
+          nr_t_row_shift = "(nr_gy - 2 * floor(nr_gy / 2)) * " .. tostring(inner_scale * 0.5),
+          nr_gx = "floor((nr_t_wx - nr_t_row_shift) / " .. tostring(inner_scale) .. ")",
+          nr_t_in_rcx = "(nr_gx + 0.5 + (" .. cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3101) .. " - 0.5) * " .. tostring(2 * inner_jitter) .. ") * " .. tostring(inner_scale) .. " + nr_t_row_shift",
+          nr_t_in_rcy = "(nr_gy + 0.5 + (" .. cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3102) .. " - 0.5) * " .. tostring(2 * inner_jitter) .. ") * " .. tostring(inner_scale),
+          nr_t_in_cx = "nr_t_in_rcx * " .. cos_r_str .. " + nr_t_in_rcy * " .. sin_r_str,
+          nr_t_in_cy = "-nr_t_in_rcx * " .. sin_r_str .. " + nr_t_in_rcy * " .. cos_r_str,
+          nr_t_in_cdist = "(nr_t_in_cx^2 + nr_t_in_cy^2)^0.5",
+          nr_t_in_growth = "min(" .. tostring(island_max_growth) .. ", 1 + " .. tostring(island_growth_per_1000) .. " * max(0, nr_t_in_cdist - " .. tostring(base_dist) .. ") / 1000)",
+          nr_t_in_r = "min(" .. tostring(inner_max_radius) .. ", " .. tostring(inner_base_radius) .. " * nr_t_in_growth * (0.78 + 0.44 * " .. cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3103) .. "))",
+          nr_t_in_d = "((nr_t_wx - nr_t_in_rcx)^2 + (nr_t_wy - nr_t_in_rcy)^2)^0.5",
+          nr_t_in_qcx = "nr_t_in_cx + basis_noise{x = nr_t_in_cx, y = nr_t_in_cy, seed0 = map_seed, seed1 = 5101, input_scale = 1/" .. tostring(quad_warp_scale) .. ", output_scale = " .. tostring(quad_warp_amp) .. "}",
+          nr_t_in_qcy = "nr_t_in_cy + basis_noise{x = nr_t_in_cx, y = nr_t_in_cy, seed0 = map_seed, seed1 = 5102, input_scale = 1/" .. tostring(quad_warp_scale) .. ", output_scale = " .. tostring(quad_warp_amp) .. "}",
+          nr_t_in_valid = "(nr_t_in_cdist >= (" .. tostring(base_dist) .. " + nr_t_in_r)) * (nr_t_in_cdist < (" .. tostring(outer_ring_dist) .. " - nr_t_in_r * 0.5)) * (" .. cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3104) .. " >= " .. tostring(nauvis_share) .. ")",
+          nr_t_in_is_v = "nr_t_in_valid * (nr_t_in_d <= (nr_t_in_r - 16)) * (abs(nr_t_in_qcy) >= abs(nr_t_in_qcx)) * (nr_t_in_qcy >= 0)",
+          nr_t_mg_is_v = "(nr_t_mg_biome == 1) * (nr_t_mg_best_m >= 16)",
+          nr_t_in_cell = cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3105),
+          nr_t_sub_cell = "voronoi_cell_id{x = nr_t_wx + 12345, y = nr_t_wy + 54321, seed0 = map_seed, seed1 = 8808, grid_size = " .. tostring(demolisher_grid) .. ", distance_type = 'euclidean', jitter = 0.7}",
+        }
+      },
+    })
+  else
+    -- Option B (ohne Mega-Biome): exakt dieselbe radiale log2-Skalierung wie Abschnitt 1b
+    local k_val = island_growth_per_1000 / 1000
+    local t_rad_u_expr = "nr_t_rad_r"
+    local t_rad_g_expr = "1"
+    if k_val > 0 and island_max_growth > 1 then
+      local r_cap = base_dist + (island_max_growth - 1) / k_val
+      local u_cap = base_dist + math.log(island_max_growth) / k_val
+      local ln2_over_k = 0.69314718056 / k_val
+      t_rad_u_expr = "if(nr_t_rad_r <= " .. tostring(base_dist) .. ", nr_t_rad_r, " ..
+        "if(nr_t_rad_r <= " .. string.format("%.4f", r_cap) .. ", " ..
+          tostring(base_dist) .. " + log2(1 + " .. string.format("%.10f", k_val) .. " * (nr_t_rad_r - " .. tostring(base_dist) .. ")) * " .. string.format("%.6f", ln2_over_k) .. ", " ..
+          string.format("%.4f", u_cap) .. " + (nr_t_rad_r - " .. string.format("%.4f", r_cap) .. ") / " .. tostring(island_max_growth) .. "))"
+      t_rad_g_expr = "min(" .. tostring(island_max_growth) .. ", 1 + " .. string.format("%.10f", k_val) .. " * max(0, nr_t_rad_r - " .. tostring(base_dist) .. "))"
+    end
+
+    data:extend({
+      {
+        type = "noise-expression",
+        name = idx_expr_name,
+        expression = "if(nr_t_in_is_v, 1 + floor(nr_t_in_cell * 10000) * 10000 + floor(nr_t_sub_cell * 10000), -1)",
+        local_expressions = {
+          nr_tx = "x + 16",
+          nr_ty = "y + 16",
+          nr_t_sx = "nr_tx / nr_start_scale",
+          nr_t_sy = "nr_ty / nr_start_scale",
+          nr_t_rad_r = "(nr_t_sx^2 + nr_t_sy^2)^0.5",
+          nr_t_rad_u = t_rad_u_expr,
+          nr_t_rad_g = t_rad_g_expr,
+          nr_t_rad_scale = "if(nr_t_rad_r > 0.001, nr_t_rad_u / nr_t_rad_r, 1)",
+          nr_t_ux = "nr_t_sx * nr_t_rad_scale",
+          nr_t_uy = "nr_t_sy * nr_t_rad_scale",
+          nr_t_urx = "nr_t_ux * " .. cos_r_str .. " - nr_t_uy * " .. sin_r_str,
+          nr_t_ury = "nr_t_ux * " .. sin_r_str .. " + nr_t_uy * " .. cos_r_str,
+          nr_t_uwx = "nr_t_urx + basis_noise{x = nr_t_ux, y = nr_t_uy, seed0 = map_seed, seed1 = 1101, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}",
+          nr_t_uwy = "nr_t_ury + basis_noise{x = nr_t_ux, y = nr_t_uy, seed0 = map_seed, seed1 = 2202, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}",
+          nr_gy = "floor(nr_t_uwy / " .. tostring(inner_scale) .. ")",
+          nr_t_row_shift = "(nr_gy - 2 * floor(nr_gy / 2)) * " .. tostring(inner_scale * 0.5),
+          nr_gx = "floor((nr_t_uwx - nr_t_row_shift) / " .. tostring(inner_scale) .. ")",
+          nr_t_in_rcx = "(nr_gx + 0.5 + (" .. cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3101) .. " - 0.5) * " .. tostring(2 * inner_jitter) .. ") * " .. tostring(inner_scale) .. " + nr_t_row_shift",
+          nr_t_in_rcy = "(nr_gy + 0.5 + (" .. cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3102) .. " - 0.5) * " .. tostring(2 * inner_jitter) .. ") * " .. tostring(inner_scale),
+          nr_t_in_cx = "nr_t_in_rcx * " .. cos_r_str .. " + nr_t_in_rcy * " .. sin_r_str,
+          nr_t_in_cy = "-nr_t_in_rcx * " .. sin_r_str .. " + nr_t_in_rcy * " .. cos_r_str,
+          nr_t_in_cdist = "(nr_t_in_cx^2 + nr_t_in_cy^2)^0.5",
+          nr_t_in_r = "min(" .. tostring(inner_max_radius) .. ", " .. tostring(inner_base_radius) .. " * (0.78 + 0.44 * " .. cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3103) .. "))",
+          nr_t_in_d = "((nr_t_uwx - nr_t_in_rcx)^2 + (nr_t_uwy - nr_t_in_rcy)^2)^0.5",
+          nr_t_in_qcx = "nr_t_in_cx + basis_noise{x = nr_t_in_cx, y = nr_t_in_cy, seed0 = map_seed, seed1 = 5101, input_scale = 1/" .. tostring(quad_warp_scale) .. ", output_scale = " .. tostring(quad_warp_amp) .. "}",
+          nr_t_in_qcy = "nr_t_in_cy + basis_noise{x = nr_t_in_cx, y = nr_t_in_cy, seed0 = map_seed, seed1 = 5102, input_scale = 1/" .. tostring(quad_warp_scale) .. ", output_scale = " .. tostring(quad_warp_amp) .. "}",
+          nr_t_in_valid = "(nr_t_in_cdist >= (" .. tostring(base_dist) .. " + nr_t_in_r)) * (" .. cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3104) .. " >= " .. tostring(nauvis_share) .. ")",
+          nr_t_in_is_v = "nr_t_in_valid * (((nr_t_in_r - nr_t_in_d) * nr_t_rad_g) >= 16) * (abs(nr_t_in_qcy) >= abs(nr_t_in_qcx)) * (nr_t_in_qcy >= 0)",
+          nr_t_in_cell = cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3105),
+          nr_t_sub_cell = "voronoi_cell_id{x = nr_t_uwx + 12345, y = nr_t_uwy + 54321, seed0 = map_seed, seed1 = 8808, grid_size = " .. tostring(demolisher_grid) .. ", distance_type = 'euclidean', jitter = 0.7}",
+        }
+      },
+    })
+  end
+
   data:extend({
-    {
-      -- < 0 = kein Territorium; sonst eindeutige positive Integer-ID (Insel + Sub-Territorium)
-      type = "noise-expression",
-      name = idx_expr_name,
-      expression = "if(nr_t_mg_is_v + nr_t_in_is_v, 1 + floor(nr_t_cell * 10000) * 10000 + floor(nr_t_sub_cell * 10000), -1)",
-      local_expressions = {
-        nr_tx = "x + 16",
-        nr_ty = "y + 16",
-        nr_t_sx = "nr_tx / nr_start_scale",
-        nr_t_sy = "nr_ty / nr_start_scale",
-        nr_t_rx = "nr_t_sx * " .. cos_r_str .. " - nr_t_sy * " .. sin_r_str,
-        nr_t_ry = "nr_t_sx * " .. sin_r_str .. " + nr_t_sy * " .. cos_r_str,
-        nr_t_wx = "nr_t_rx + basis_noise{x = nr_t_sx, y = nr_t_sy, seed0 = map_seed, seed1 = 1101, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}",
-        nr_t_wy = "nr_t_ry + basis_noise{x = nr_t_sx, y = nr_t_sy, seed0 = map_seed, seed1 = 2202, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}",
-        nr_t_mwx = "nr_t_rx + basis_noise{x = nr_t_sx, y = nr_t_sy, seed0 = map_seed, seed1 = 1201, input_scale = 1/" .. tostring(mega_warp_scale) .. ", output_scale = " .. tostring(mega_warp_amp) .. "}",
-        nr_t_mwy = "nr_t_ry + basis_noise{x = nr_t_sx, y = nr_t_sy, seed0 = map_seed, seed1 = 2302, input_scale = 1/" .. tostring(mega_warp_scale) .. ", output_scale = " .. tostring(mega_warp_amp) .. "}",
-
-        -- Innere Vulcanus-Biom-Inseln (Hex-Versatz, 16 Tiles Sicherheitsabstand zum Rand)
-        nr_gy = "floor(nr_t_wy / " .. tostring(inner_scale) .. ")",
-        nr_t_row_shift = "(nr_gy - 2 * floor(nr_gy / 2)) * " .. tostring(inner_scale * 0.5),
-        nr_gx = "floor((nr_t_wx - nr_t_row_shift) / " .. tostring(inner_scale) .. ")",
-        nr_t_in_rcx = "(nr_gx + 0.5 + (" .. cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3101) .. " - 0.5) * " .. tostring(2 * inner_jitter) .. ") * " .. tostring(inner_scale) .. " + nr_t_row_shift",
-        nr_t_in_rcy = "(nr_gy + 0.5 + (" .. cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3102) .. " - 0.5) * " .. tostring(2 * inner_jitter) .. ") * " .. tostring(inner_scale),
-        nr_t_in_cx = "nr_t_in_rcx * " .. cos_r_str .. " + nr_t_in_rcy * " .. sin_r_str,
-        nr_t_in_cy = "-nr_t_in_rcx * " .. sin_r_str .. " + nr_t_in_rcy * " .. cos_r_str,
-        nr_t_in_cdist = "(nr_t_in_cx^2 + nr_t_in_cy^2)^0.5",
-        nr_t_in_growth = "min(" .. tostring(island_max_growth) .. ", 1 + " .. tostring(island_growth_per_1000) .. " * max(0, nr_t_in_cdist - " .. tostring(base_dist) .. ") / 1000)",
-        nr_t_in_r = "min(" .. tostring(inner_max_radius) .. ", " .. tostring(inner_base_radius) .. " * nr_t_in_growth * (0.78 + 0.44 * " .. cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3103) .. "))",
-        nr_t_in_d = "((nr_t_wx - nr_t_in_rcx)^2 + (nr_t_wy - nr_t_in_rcy)^2)^0.5",
-        nr_t_in_qcx = "nr_t_in_cx + basis_noise{x = nr_t_in_cx, y = nr_t_in_cy, seed0 = map_seed, seed1 = 5101, input_scale = 1/" .. tostring(quad_warp_scale) .. ", output_scale = " .. tostring(quad_warp_amp) .. "}",
-        nr_t_in_qcy = "nr_t_in_cy + basis_noise{x = nr_t_in_cx, y = nr_t_in_cy, seed0 = map_seed, seed1 = 5102, input_scale = 1/" .. tostring(quad_warp_scale) .. ", output_scale = " .. tostring(quad_warp_amp) .. "}",
-        nr_t_in_valid = "(nr_t_in_cdist >= (" .. tostring(base_dist) .. " + nr_t_in_r))" .. t_in_outer_limit .. " * (" .. cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3104) .. " >= " .. tostring(nauvis_share) .. ")",
-        nr_t_in_is_v = "nr_t_in_valid * (nr_t_in_d <= (nr_t_in_r - 16)) * (abs(nr_t_in_qcy) >= abs(nr_t_in_qcx)) * (nr_t_in_qcy >= 0)",
-
-        -- Äußere Mega-Vulcanus-Biom-Inseln (Hex-Versatz, 16 Tiles Sicherheitsabstand zum Rand)
-        nr_mgy = "floor(nr_t_mwy / " .. tostring(mega_scale) .. ")",
-        nr_t_mg_row_shift = "(nr_mgy - 2 * floor(nr_mgy / 2)) * " .. tostring(mega_scale * 0.5),
-        nr_mgx = "floor((nr_t_mwx - nr_t_mg_row_shift) / " .. tostring(mega_scale) .. ")",
-        nr_t_mg_rcx = "(nr_mgx + 0.5 + (" .. cell_hash_expr("nr_mgx", "nr_mgy", mega_scale, 4101) .. " - 0.5) * " .. tostring(2 * mega_jitter) .. ") * " .. tostring(mega_scale) .. " + nr_t_mg_row_shift",
-        nr_t_mg_rcy = "(nr_mgy + 0.5 + (" .. cell_hash_expr("nr_mgx", "nr_mgy", mega_scale, 4102) .. " - 0.5) * " .. tostring(2 * mega_jitter) .. ") * " .. tostring(mega_scale),
-        nr_t_mg_cx = "nr_t_mg_rcx * " .. cos_r_str .. " + nr_t_mg_rcy * " .. sin_r_str,
-        nr_t_mg_cy = "-nr_t_mg_rcx * " .. sin_r_str .. " + nr_t_mg_rcy * " .. cos_r_str,
-        nr_t_mg_cdist = "(nr_t_mg_cx^2 + nr_t_mg_cy^2)^0.5",
-        nr_t_mg_growth = "min(" .. tostring(island_max_growth) .. ", 1 + " .. tostring(island_growth_per_1000) .. " * max(0, nr_t_mg_cdist - " .. tostring(base_dist) .. ") / 1000)",
-        nr_t_mg_r = "min(" .. tostring(mega_max_radius) .. ", " .. tostring(mega_base_radius) .. " * nr_t_mg_growth * (0.78 + 0.44 * " .. cell_hash_expr("nr_mgx", "nr_mgy", mega_scale, 4103) .. "))",
-        nr_t_mg_d = "((nr_t_mwx - nr_t_mg_rcx)^2 + (nr_t_mwy - nr_t_mg_rcy)^2)^0.5",
-        nr_t_mg_qcx = "nr_t_mg_cx + basis_noise{x = nr_t_mg_cx, y = nr_t_mg_cy, seed0 = map_seed, seed1 = 5101, input_scale = 1/" .. tostring(quad_warp_scale) .. ", output_scale = " .. tostring(quad_warp_amp) .. "}",
-        nr_t_mg_qcy = "nr_t_mg_cy + basis_noise{x = nr_t_mg_cx, y = nr_t_mg_cy, seed0 = map_seed, seed1 = 5102, input_scale = 1/" .. tostring(quad_warp_scale) .. ", output_scale = " .. tostring(quad_warp_amp) .. "}",
-        nr_t_mg_valid = t_mg_valid_expr,
-        nr_t_mg_is_v = "nr_t_mg_valid * (nr_t_mg_d <= (nr_t_mg_r - 16)) * (abs(nr_t_mg_qcy) >= abs(nr_t_mg_qcx)) * (nr_t_mg_qcy >= 0)",
-
-        -- Eindeutige ID pro Insel + Sub-Territorium
-        nr_t_cell = "if(nr_t_mg_is_v, " .. cell_hash_expr("nr_mgx", "nr_mgy", mega_scale, 4105) .. ", " .. cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3105) .. ")",
-        nr_t_sub_cell = "voronoi_cell_id{x = nr_t_wx + 12345, y = nr_t_wy + 54321, seed0 = map_seed, seed1 = 8808, grid_size = " .. tostring(demolisher_grid) .. ", distance_type = 'euclidean', jitter = 0.7}",
-      }
-    },
     {
       -- 1-basierter Index in territory_settings.units, gerechnet AB Startgrenze
       -- 0–3000 = small (1), 3000–8000 = medium (2), 8000–14000 = big (3), >14000 = 4+ (Mod-Tiers)
