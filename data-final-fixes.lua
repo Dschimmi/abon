@@ -545,6 +545,12 @@ for _, prop in ipairs(TRACKED_PROPS) do
         end
       end
 
+      -- Fremde Biome ohne eigene cliff_settings (z. B. Aquilo) erhalten cliffiness = 0,
+      -- damit Nauvis' cliff_settings dort keine Klippen erzeugen
+      if key == "cliffiness" and b.id ~= 0 and not planet.map_gen_settings.cliff_settings then
+        expr = "0"
+      end
+
       if expr and expr ~= key then
         -- Gemessene Festland-Offsets nur für Nauvis' Aquilo-/Fulgora-Biom-Inseln anwenden
         -- (die Planeten Aquilo und Fulgora selbst bleiben unverändert!)

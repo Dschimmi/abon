@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.9.3
+Date: 2026-12-24
+  Bugfixes:
+    - Forced cliffiness to 0 on foreign biome islands whose source planet defines no cliff_settings (such as Aquilo), matching vanilla Space Age behavior where Aquilo has no cliffs without affecting other biomes or standalone planets.
+---------------------------------------------------------------------------------------------------
 Version: 0.9.2
 Date: 2026-12-24
   Changes:
