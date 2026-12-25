@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.9.9
+Date: 2026-12-25
+  Info:
+    - Feature-freeze release for closed beta testing prior to the 1.0.0 Mod Portal launch.
+    - Updated README.md status banner to reflect the 0.9.9 closed beta.
+---------------------------------------------------------------------------------------------------
 Version: 0.9.8
 Date: 2026-12-25
   Changes:

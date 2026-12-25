@@ -1,6 +1,6 @@
 # ABON – All Biomes on Nauvis
 
-> **Status:** Pre-release (`v0.9.8`) – feature-complete prior to the `0.9.9` closed beta and `1.0.0` Mod Portal release.
+> **Status:** `0.9.9` closed beta prior to `1.0.0` Mod Portal release.
 
 **ABON** integrates all four *Space Age* planet biomes (**Vulcanus, Gleba, Fulgora, and Aquilo**) as distant, organically scattered **biome islands** on **Nauvis** — designed for train and megabase players who want full *Space Age* progression without forced multi-planet juggling. Space platforms and **Promethium** remain fully playable.
 
