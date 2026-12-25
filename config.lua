@@ -1,6 +1,23 @@
 -- ============================================================================
 -- ABON – All Biomes on Nauvis: Zentrale Tuning-Konfiguration
 -- ============================================================================
+-- [EN] WARNING: All default values in this file were carefully tuned through
+--      extensive playtesting. Changing these parameters can have a major
+--      impact on world generation, biome distribution, game balance, and
+--      performance. Only modify values if you understand what they do!
+--
+-- [DE] ACHTUNG: Alle Standardwerte in dieser Datei wurden durch ausführliche
+--      Playtests ermittelt und aufeinander abgestimmt. Änderungen an diesen
+--      Parametern können erhebliche Auswirkungen auf Weltgenerierung,
+--      Biom-Verteilung, Spielbalance und Performance haben. Ändere Werte nur,
+--      wenn du genau verstehst, was sie bewirken!
+--
+-- [PL] UWAGA: Wszystkie domyślne wartości w tym pliku zostały dobrane w
+--      szczegółowych testach rozgrywki. Zmiana tych parametrów może mieć
+--      poważny wpływ na generowanie świata, rozmieszczenie biomów, balans gry
+--      oraz wydajność. Modyfikuj je wyłącznie, jeśli wiesz, co robisz!
+-- 
+-- ============================================================================
 -- Diese Datei sammelt fortgeschrittene Feintuning-Werte, die über die
 -- normalen Mod-Einstellungen im Spiel hinausgehen.
 --
@@ -17,7 +34,7 @@
 ---@field fulgora_elev_ref_pct number
 ---@field mega_scale_factor number
 ---@field mega_base_radius_ratio number
----@field mega_max_radius_ratio number
+---@field supercell_max_radius_ratio number
 ---@field mega_nauvis_share_factor number
 ---@field raster_rotation_deg number
 ---@field inner_jitter number
@@ -89,13 +106,15 @@ return {
   -- Sinnvoller Bereich: 0.20 bis 0.34.
   mega_base_radius_ratio = 0.31,
 
-  -- Hinweis: Im aktuellen Super-Zellen-Modus (7-Hex-Zellen-Feld) wird der
-  -- Maximalradius der Mega-Biom-Inseln über den internen Deckel
-  -- SUPERCELL_MAX_RADIUS_RATIO = 0.70 in data-final-fixes.lua begrenzt, sodass
-  -- gleichartige Mega-Inseln über Zellgrenzen hinweg verschmelzen können.
-  -- Dieser Wert bleibt vorerst nur aus Kompatibilitätsgründen erhalten und
-  -- hat aktuell keine direkte Wirkung auf die Kartengenerierung.
-  mega_max_radius_ratio = 0.36,
+  -- Maximalradius einer Mega-Biom-Insel im 7-Hex-Zellen-Super-Zellen-Modus
+  -- (als Anteil von mega_scale). Werte > 0.50 erlauben es benachbarten
+  -- Mega-Biom-Inseln derselben Art, über ihre Zellgrenzen hinweg nahtlos zu
+  -- großen zusammenhängenden „Super-Zellen“ zu verschmelzen.
+  -- Beispiel: 0.70 * 2000 = max. 1400 Tiles Radius (~2800 Tiles Durchmesser je Zelle).
+  -- Sinnvoller Bereich: 0.36 (isoliert) bis 0.75.
+  -- Warnung: Werte > 0.75 können über das 7-Hex-Zellen-Fenster hinausragen und
+  --          gerade Schnittkanten erzeugen!
+  supercell_max_radius_ratio = 0.70,
 
   -- Anteil der Mega-Zellen, die leer (= reines Nauvis) bleiben, relativ zur
   -- normalen Nauvis-Quote im Innenbereich.

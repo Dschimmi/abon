@@ -102,7 +102,6 @@ local inner_warp_amp = math.floor(inner_scale * cfg.inner_warp_amp_ratio)
 
 local mega_scale = biome_scale * cfg.mega_scale_factor
 local mega_jitter = cfg.mega_jitter
-local mega_max_radius = math.floor(mega_scale * cfg.mega_max_radius_ratio)
 local mega_base_radius = math.floor(mega_scale * cfg.mega_base_radius_ratio)
 local mega_warp_scale = math.max(260, math.floor(mega_scale * cfg.mega_warp_scale_ratio))
 local mega_warp_amp = math.floor(mega_scale * cfg.mega_warp_amp_ratio)
@@ -213,7 +212,7 @@ data:extend({
 
 -- Hilfsfunktionen für das 7-Hex-Zellen-Feld (Zelle + 6 direkte Hex-Nachbarn)
 -- Ermöglicht nahtlose Super-Zellen (gleiche Biom-ID) und sauberen Abstandsschutz.
-local SUPERCELL_MAX_RADIUS_RATIO = 0.70
+local SUPERCELL_MAX_RADIUS_RATIO = cfg.supercell_max_radius_ratio
 
 local function max_chain(list)
   local acc = list[1]
@@ -1447,7 +1446,8 @@ if hide_vanilla then
         elseif hide_vanilla_lightning and eff.type == "unlock-recipe" and VANILLA_LIGHTNING_NAMES[eff.recipe] then
           -- Vanilla-Blitzableiter entfernen, da keine aktive Oberfläche Blitze besitzt
         elseif eff.type == "unlock-travel-to-space-platforms" then
-          if not add_effect_unique(data.raw.technology["space-platform-thruster"], eff) then
+          local travel_target = data.raw.technology["space-platform"] or data.raw.technology["space-platform-thruster"]
+          if not add_effect_unique(travel_target, eff) then
             table.insert(kept_effects, eff)
           end
         elseif eff.type == "unlock-recipe" and SPECIFIC_RECIPE_TARGET[eff.recipe] then

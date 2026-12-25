@@ -1,4 +1,16 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.9.8
+Date: 2026-12-25
+  Changes:
+    - Moved unlock-travel-to-space-platforms directly onto space-platform (fallback: space-platform-thruster) so players can visit stationary Space Science platforms before researching thrusters.
+    - Replaced the unused mega_max_radius_ratio entry in config.lua with supercell_max_radius_ratio (default 0.70), wired it into data-final-fixes.lua, and removed the dead mega_max_radius local variable.
+  Graphics:
+    - Added thumbnail.png (144x144 px) for the Factorio Mod Portal.
+  Info:
+    - Added an English, German, and Polish playtest warning header to config.lua.
+    - Synchronized README.md with all features, 12 startup settings, declared mod conflicts, and the abon folder name.
+    - Verified 1:1 key parity across settings.lua and locale/de, locale/en, and locale/pl translations.
+---------------------------------------------------------------------------------------------------
 Version: 0.9.7
 Date: 2026-12-25
   Features:
