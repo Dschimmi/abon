@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.9.7
+Date: 2026-12-25
+  Features:
+    - Added a tech-gated resource fallback guarantee in control.lua for tungsten-ore, calcite, sulfuric-acid-geyser, scrap, lithium-brine, and fluorine-vent that operates strictly in newly generated, unexplored solid biome chunks on Nauvis.
+    - Activates per resource only after all prerequisites of its entry technology are researched (on_research_finished) and no usable deposits exist on Nauvis, then immediately deactivates after placing one small deposit until solid ores are depleted (on_resource_depleted) or all fluid vents drop to minimum_resource_amount.
+    - Respects map generator settings (resources with size = 0 are never forced; fallback amounts scale with richness, and fallback vents always spawn above 2x minimum_resource_amount).
+    - Added 6 configurable fallback parameters in config.lua (enable_resource_fallback, resource_fallback_chunk_threshold = 40, resource_fallback_ore_radius, resource_fallback_ore_amount, resource_fallback_vent_count, resource_fallback_vent_amount) with full AbonConfig EmmyLua types.
+---------------------------------------------------------------------------------------------------
 Version: 0.9.6
 Date: 2026-12-25
   Features:

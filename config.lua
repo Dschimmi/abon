@@ -33,6 +33,12 @@
 ---@field vulcanus_lava_border_margin number
 ---@field protect_nauvis_ores boolean
 ---@field block_oil_and_ammoniacal_oceans boolean
+---@field enable_resource_fallback boolean
+---@field resource_fallback_chunk_threshold integer
+---@field resource_fallback_ore_radius integer
+---@field resource_fallback_ore_amount integer
+---@field resource_fallback_vent_count integer
+---@field resource_fallback_vent_amount integer
 ---@type AbonConfig
 return {
 
@@ -199,4 +205,61 @@ return {
   --         funktionieren weiter normal. Gleba-Sümpfe bleiben begeh-/befahrbar.
   -- false = Originales Vanilla-Verhalten (Öl-/Ammoniakmeer bleibt überquerbar).
   block_oil_and_ammoniacal_oceans = true,
+
+
+  -- --------------------------------------------------------------------------
+  -- 6. RESSOURCEN-GARANTIE (FALLBACK-OVERRIDE)
+  -- --------------------------------------------------------------------------
+  -- Verhindert bei extremen Karteneinstellungen (z. B. 25 % Häufigkeit) oder
+  -- ungünstigen Seeds, dass zwingend benötigte Planeten-Ressourcen (Wolframerz,
+  -- Kalzit, Schwefelsäure-Geysir, Schrott, Lithium-Sole, Fluor-Schlot) komplett
+  -- ausbleiben.
+  --
+  -- Arbeitsweise (nur auf "nauvis" und nur in neu generierten, unaufgedeckten Chunks):
+  --   1) Bleibt für jede Ressource INAKTIV, bis alle Voraussetzungen ihrer
+  --      Einstiegs-Technologie erforscht wurden.
+  --   2) Bleibt INAKTIV, solange mindestens ein Vorkommen auf der Karte existiert
+  --      (bei festen Erzen > 0 Tiles; bei unendlichen Schloten mindestens eine
+  --      Quelle oberhalb von minimum_resource_amount).
+  --   3) Erst wenn 0 aktive Vorkommen existieren, zählt ABON neu generierte
+  --      Festland-Chunks des Heimat-Bioms. Nach Erreichen des Schwellwerts wird
+  --      genau 1 kleines Mindestvorkommen platziert und das Override sofort
+  --      wieder deaktiviert, bis auch dieses vollständig abgebaut/leergesaugt ist.
+  --   4) Bewusst im Kartengenerator abgeschaltete Ressourcen (size = 0) werden
+  --      niemals erzwungen.
+  -- --------------------------------------------------------------------------
+
+  -- true  = Ressourcen-Garantie aktiv.
+  -- false = Komplett deaktiviert (reine Standard-Weltgenerierung).
+  enable_resource_fallback = true,
+
+  -- Anzahl neu generierter, unaufgedeckter Festland-Chunks des jeweiligen
+  -- Heimat-Bioms ohne natürlichen Fund (bei Bestand = 0), bevor ein kleines
+  -- Fallback-Vorkommen erzeugt wird.
+  -- Beispiel: 40 Chunks entsprechen ca. 40 * 1024 = ~41.000 Tiles Festland.
+  -- Sinnvoller Bereich: 15 (schnelle Hilfe) bis 100 (lange Suche erforderlich).
+  resource_fallback_chunk_threshold = 40,
+
+  -- Radius in Tiles für kleine Fallback-Erzfelder (tungsten-ore, calcite, scrap).
+  -- Beispiel: Radius 5 ergibt ein rundes Feld von ca. 75–85 Erz-Tiles.
+  -- Sinnvoller Bereich: 3 bis 9 (Werte > 10 können an Chunk-Ränder stoßen).
+  resource_fallback_ore_radius = 5,
+
+  -- Basis-Menge pro Erz-Tile bei Karten-Ergiebigkeit (richness) = 1.0.
+  -- Beispiel: 2500 * ~80 Tiles = ~200.000 Erz insgesamt (skaliert mit richness).
+  -- Sinnvoller Bereich: 1000 bis 10000.
+  resource_fallback_ore_amount = 2500,
+
+  -- Anzahl der erzeugten Flüssigkeits-Schlote pro Fallback-Gruppe
+  -- (sulfuric-acid-geyser, lithium-brine, fluorine-vent).
+  -- Beispiel: 2 Schlote mit genügend Abstand für Pumpen.
+  -- Sinnvoller Bereich: 1 bis 4.
+  resource_fallback_vent_count = 2,
+
+  -- Basis-Menge pro Fallback-Schlot bei Karten-Ergiebigkeit (richness) = 1.0.
+  -- Wird automatisch auf mindestens 2x minimum_resource_amount angehoben, damit
+  -- neue Quellen zuverlässig über dem Unendlich-Minimum starten.
+  -- Beispiel: 150000 entspricht bei Standard-Schloten rund 50 % Ausbeute.
+  -- Sinnvoller Bereich: 100000 bis 600000.
+  resource_fallback_vent_amount = 150000,
 }

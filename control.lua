@@ -1,8 +1,11 @@
--- Verhindert auf "nauvis":
--- 1) dass Beißer-/Pentapod-Expansionen Nester in fremden Biomen gründen
--- 2) dass planetenspezifische Gebäude außerhalb ihres Heimat-Bioms gebaut werden
---    (prüft bis zu 2 Schichten tief: double_hidden_tile -> hidden_tile -> name,
---     damit Beton, Fundament & Eisplattform auf dem richtigen Untergrund funktionieren!)
+-- Laufzeit-Logik für ABON (nur auf "nauvis"):
+-- 1) Verhindert biomübergreifende Beißer-/Pentapod-Expansionen
+-- 2) Bindet planetenspezifische Spezialgebäude an ihren ursprünglichen Heimat-Untergrund
+-- 3) Verbindet verwaiste Vulcanus-Chunks per 4-Kanten-Brücke mit Demolisher-Territorien
+-- 4) Tech-gesteuerte Ressourcen-Garantie (Fallback-Override in unaufgedeckten Chunks)
+
+---@type AbonConfig
+local cfg = require("config")
 
 local BIOME_TILES = {
   vulcanus = {
@@ -230,12 +233,371 @@ local function chunk_key(cx, cy)
   return tostring(cx) .. "," .. tostring(cy)
 end
 
+-- ============================================================================
+-- TECH-GESTEUERTE RESSOURCEN-GARANTIE (FALLBACK-OVERRIDE, NUR AUF "nauvis")
+-- ============================================================================
+---@alias NrFallbackBiome "vulcanus"|"fulgora"|"aquilo"
+
+---@class NrFallbackResourceDef
+---@field name string
+---@field biome NrFallbackBiome
+---@field control string
+---@field unlock_tech string
+---@field is_vent boolean
+
+---@class NrResourceState
+---@field tech_ready boolean
+---@field active boolean
+---@field chunks_without integer
+---@field next_vent_check_tick integer
+
+---@type NrFallbackResourceDef[]
+local FALLBACK_RESOURCES = {
+  { name = "tungsten-ore",         biome = "vulcanus", control = "tungsten_ore",         unlock_tech = "tungsten-carbide",   is_vent = false },
+  { name = "calcite",              biome = "vulcanus", control = "calcite",              unlock_tech = "calcite-processing", is_vent = false },
+  { name = "sulfuric-acid-geyser", biome = "vulcanus", control = "sulfuric_acid_geyser", unlock_tech = "calcite-processing", is_vent = true  },
+  { name = "scrap",                biome = "fulgora",  control = "scrap",                unlock_tech = "recycling",          is_vent = false },
+  { name = "lithium-brine",        biome = "aquilo",   control = "lithium_brine",        unlock_tech = "lithium-processing", is_vent = true  },
+  { name = "fluorine-vent",        biome = "aquilo",   control = "fluorine_vent",        unlock_tech = "cryogenic-plant",    is_vent = true  },
+}
+
+---@type table<string, NrFallbackResourceDef>
+local FALLBACK_BY_NAME = {}
+for _, def in ipairs(FALLBACK_RESOURCES) do
+  FALLBACK_BY_NAME[def.name] = def
+end
+
+-- Nur festes Heimat-Land (kein Meer, keine Lava, kein brüchiges Meereis)
+---@type table<NrFallbackBiome, string[]>
+local SOLID_BIOME_PREFIXES = {
+  vulcanus = { "volcanic-" },
+  fulgora = { "fulgoran-" },
+  aquilo = { "snow-", "ice-" },
+}
+
+local FALLBACK_VENT_OFFSETS = {
+  { x = 0,  y = 0  },
+  { x = 6,  y = 0  },
+  { x = -6, y = 0  },
+  { x = 0,  y = 6  },
+  { x = 0,  y = -6 },
+  { x = 6,  y = 6  },
+  { x = -6, y = -6 },
+  { x = 6,  y = -6 },
+  { x = -6, y = 6  },
+}
+
+---@return table<string, NrResourceState>
+local function ensure_res_state_table()
+  if not storage.nr_res_state then
+    storage.nr_res_state = {}
+  end
+  return storage.nr_res_state
+end
+
+---@param res_name string
+---@return NrResourceState
+local function get_res_state(res_name)
+  local tbl = ensure_res_state_table()
+  local st = tbl[res_name]
+  if not st then
+    st = {
+      tech_ready = false,
+      active = false,
+      chunks_without = 0,
+      next_vent_check_tick = 0,
+    }
+    tbl[res_name] = st
+  end
+  return st
+end
+
+---@param surface LuaSurface
+---@param def NrFallbackResourceDef
+---@return boolean
+local function is_resource_enabled_on_map(surface, def)
+  if not prototypes.entity[def.name] then return false end
+  local controls = surface.map_gen_settings.autoplace_controls
+  local ctrl = controls and controls[def.control]
+  if ctrl and ctrl.size ~= nil and ctrl.size <= 0 then
+    return false
+  end
+  return true
+end
+
+---@param surface LuaSurface
+---@param def NrFallbackResourceDef
+---@return number
+local function get_resource_richness(surface, def)
+  local controls = surface.map_gen_settings.autoplace_controls
+  local ctrl = controls and controls[def.control]
+  local r = ctrl and ctrl.richness
+  if type(r) == "number" and r > 0 then
+    return r
+  end
+  return 1
+end
+
+---@param force LuaForce
+---@param tech_name string
+---@return boolean
+local function are_tech_prereqs_met(force, tech_name)
+  local tech = force.technologies[tech_name]
+  if not tech then return false end
+  if tech.researched then return true end
+  for _, pre in pairs(tech.prerequisites) do
+    if not pre.researched then
+      return false
+    end
+  end
+  return true
+end
+
+---@param tech_name string
+---@return boolean
+local function is_any_player_force_ready_for(tech_name)
+  for fname, force in pairs(game.forces) do
+    if fname ~= "enemy" and fname ~= "neutral" then
+      if are_tech_prereqs_met(force, tech_name) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+---@param surface LuaSurface
+---@param def NrFallbackResourceDef
+---@return boolean
+local function has_usable_resource_on_surface(surface, def)
+  if not def.is_vent then
+    return surface.count_entities_filtered({ name = def.name, limit = 1 }) > 0
+  end
+  local proto = prototypes.entity[def.name]
+  local min_amt = (proto and proto.minimum_resource_amount) or 0
+  local vents = surface.find_entities_filtered({ name = def.name })
+  for _, v in ipairs(vents) do
+    if v.valid and v.amount and v.amount > min_amt then
+      return true
+    end
+  end
+  return false
+end
+
+local function refresh_resource_fallback_states()
+  ensure_res_state_table()
+  if not cfg.enable_resource_fallback then return end
+  local surface = game.surfaces["nauvis"]
+  if not surface or not surface.valid then return end
+
+  for _, def in ipairs(FALLBACK_RESOURCES) do
+    local st = get_res_state(def.name)
+    if not st.tech_ready and is_any_player_force_ready_for(def.unlock_tech) then
+      st.tech_ready = true
+      if is_resource_enabled_on_map(surface, def) and not has_usable_resource_on_surface(surface, def) then
+        st.active = true
+        st.chunks_without = 0
+      else
+        st.active = false
+        st.chunks_without = 0
+      end
+    end
+  end
+end
+
+---@param surface LuaSurface
+---@param ax number
+---@param ay number
+---@return NrFallbackBiome?
+local function detect_solid_chunk_biome(surface, ax, ay)
+  local sample_offsets = {
+    { x = 16, y = 16 },
+    { x = 4,  y = 4  },
+    { x = 28, y = 4  },
+    { x = 4,  y = 28 },
+    { x = 28, y = 28 },
+  }
+  local center_tile = surface.get_tile(math.floor(ax + 16), math.floor(ay + 16))
+  if not center_tile or not center_tile.valid then return nil end
+
+  ---@type NrFallbackBiome?
+  local matched_biome = nil
+  for biome, prefixes in pairs(SOLID_BIOME_PREFIXES) do
+    if starts_with_any(center_tile.name, prefixes) then
+      matched_biome = biome
+      break
+    end
+  end
+  if not matched_biome then return nil end
+
+  local prefixes = SOLID_BIOME_PREFIXES[matched_biome]
+  for i = 2, #sample_offsets do
+    local off = sample_offsets[i]
+    local tile = surface.get_tile(math.floor(ax + off.x), math.floor(ay + off.y))
+    if not tile or not tile.valid or not starts_with_any(tile.name, prefixes) then
+      return nil
+    end
+  end
+  return matched_biome
+end
+
+---@param surface LuaSurface
+---@param ax number
+---@param ay number
+---@param def NrFallbackResourceDef
+---@return integer
+local function spawn_fallback_resource(surface, ax, ay, def)
+  local prefixes = SOLID_BIOME_PREFIXES[def.biome]
+  local richness = get_resource_richness(surface, def)
+  local cx = math.floor(ax + 16)
+  local cy = math.floor(ay + 16)
+  local placed = 0
+
+  if not def.is_vent then
+    local radius = math.max(2, math.min(10, cfg.resource_fallback_ore_radius))
+    local base_amt = math.max(100, math.floor(cfg.resource_fallback_ore_amount * richness))
+    for dx = -radius, radius do
+      for dy = -radius, radius do
+        local dist = (dx ^ 2 + dy ^ 2) ^ 0.5
+        if dist <= radius + 0.35 then
+          local tx = cx + dx
+          local ty = cy + dy
+          local tile = surface.get_tile(tx, ty)
+          if tile and tile.valid and starts_with_any(tile.name, prefixes) then
+            local pos = { x = tx + 0.5, y = ty + 0.5 }
+            if surface.count_entities_filtered({ position = pos, radius = 0.4, type = "resource", limit = 1 }) == 0
+              and surface.can_place_entity({ name = def.name, position = pos })
+            then
+              local amt = math.max(100, math.floor(base_amt * (1.2 - 0.7 * (dist / (radius + 1)))))
+              local created = surface.create_entity({ name = def.name, position = pos, amount = amt })
+              if created then
+                placed = placed + 1
+              end
+            end
+          end
+        end
+      end
+    end
+    return placed
+  end
+
+  local target_count = math.max(1, math.min(6, cfg.resource_fallback_vent_count))
+  local proto = prototypes.entity[def.name]
+  local min_amt = (proto and proto.minimum_resource_amount) or 0
+  local vent_amt = math.max(
+    math.floor(cfg.resource_fallback_vent_amount * richness),
+    min_amt * 2,
+    10000
+  )
+
+  for _, off in ipairs(FALLBACK_VENT_OFFSETS) do
+    if placed >= target_count then break end
+    local tx = cx + off.x
+    local ty = cy + off.y
+    local tile = surface.get_tile(tx, ty)
+    if tile and tile.valid and starts_with_any(tile.name, prefixes) then
+      local pos = { x = tx + 0.5, y = ty + 0.5 }
+      if surface.count_entities_filtered({ position = pos, radius = 3.5, type = "resource", limit = 1 }) == 0
+        and surface.can_place_entity({ name = def.name, position = pos })
+      then
+        local created = surface.create_entity({ name = def.name, position = pos, amount = vent_amt })
+        if created then
+          placed = placed + 1
+        end
+      end
+    end
+  end
+  return placed
+end
+
+---@param surface LuaSurface
+---@param area BoundingBox
+local function check_resource_fallback_on_chunk(surface, area)
+  if not cfg.enable_resource_fallback then return end
+
+  local lt = area.left_top or area[1]
+  if not lt then return end
+  local ax, ay = lt.x or lt[1], lt.y or lt[2]
+  if not ax or not ay then return end
+
+  local biome = detect_solid_chunk_biome(surface, ax, ay)
+  if not biome then return end
+
+  local threshold = math.max(1, cfg.resource_fallback_chunk_threshold)
+  for _, def in ipairs(FALLBACK_RESOURCES) do
+    if def.biome == biome and is_resource_enabled_on_map(surface, def) then
+      local st = get_res_state(def.name)
+      -- Natürliches Vorkommen in diesem neuen Chunk setzt das Override sofort wieder auf inaktiv
+      if surface.count_entities_filtered({ area = area, name = def.name, limit = 1 }) > 0 then
+        st.active = false
+        st.chunks_without = 0
+      elseif st.tech_ready then
+        -- Bei Schloten gedrosselt (max. 1x alle 10s) prüfen, ob alle Quellen auf dem Minimum liegen
+        if def.is_vent and not st.active and game.tick >= st.next_vent_check_tick then
+          st.next_vent_check_tick = game.tick + 600
+          if not has_usable_resource_on_surface(surface, def) then
+            st.active = true
+            st.chunks_without = 0
+          end
+        end
+
+        if st.active then
+          st.chunks_without = st.chunks_without + 1
+          if st.chunks_without >= threshold then
+            local placed = spawn_fallback_resource(surface, ax, ay, def)
+            if placed > 0 then
+              st.active = false
+              st.chunks_without = 0
+              st.next_vent_check_tick = game.tick + 600
+              -- Höchstens ein Fallback-Vorkommen pro Chunk, damit sich zwei Typen nicht überlagern
+              return
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+script.on_event(defines.events.on_research_finished, function()
+  refresh_resource_fallback_states()
+end)
+
+script.on_event(defines.events.on_resource_depleted, function(event)
+  if not cfg.enable_resource_fallback then return end
+  local entity = event.entity
+  if not entity or not entity.valid then return end
+
+  local surface = entity.surface
+  if surface.name ~= "nauvis" then return end
+
+  local def = FALLBACK_BY_NAME[entity.name]
+  if not def or def.is_vent then return end
+
+  local st = get_res_state(def.name)
+  if not st.tech_ready or st.active then return end
+  if not is_resource_enabled_on_map(surface, def) then return end
+
+  -- Prüfen, ob neben dem gerade geleerten Tile noch irgendein weiteres Tile auf Nauvis existiert
+  local remaining = surface.find_entities_filtered({ name = def.name, limit = 2 })
+  for _, e in ipairs(remaining) do
+    if e ~= entity then
+      return
+    end
+  end
+
+  st.active = true
+  st.chunks_without = 0
+end)
+
 script.on_init(function()
   ensure_orphan_table()
+  refresh_resource_fallback_states()
 end)
 
 script.on_configuration_changed(function()
   ensure_orphan_table()
+  refresh_resource_fallback_states()
 end)
 
 local EDGE_DIRS = {
@@ -396,6 +758,8 @@ end
 script.on_event(defines.events.on_chunk_generated, function(event)
   local surface = event.surface
   if not surface or not surface.valid or surface.name ~= "nauvis" then return end
+
+  check_resource_fallback_on_chunk(surface, event.area)
 
   local ev_pos = event.position
   local px, py = ev_pos.x or ev_pos[1], ev_pos.y or ev_pos[2]
