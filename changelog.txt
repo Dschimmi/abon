@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.9.6
+Date: 2026-12-25
+  Features:
+    - Expanded Vulcanus Demolisher territory checks by 23 real world tiles (> 22.63 chunk half-diagonal) beyond biome coastlines so every chunk containing any Vulcanus tile is covered.
+    - Assigned one cohesive Demolisher territory per inner Vulcanus biome island and tuned Mega island sub-grid spacing to exact vanilla Vulcanus scale (demolisher_grid_factor = 0.768).
+    - Added configurable vulcanus_lava_border_margin (default 24 real world tiles) in config.lua to keep lava and lava-hot inside Vulcanus biome borders with a clean volcanic rock rim.
+    - Added configurable demolisher_min_territory_size (default 4 chunks) in config.lua.
+    - Added an on_chunk_generated fallback in control.lua (using dynamic Vulcanus tile lookup, strict 4-edge neighbor priority, shortest bridge-chunk connection, and persistent orphan queue propagation) that merges orphaned Vulcanus chunks seamlessly into a contiguous Demolisher territory without isolated boxes.
+---------------------------------------------------------------------------------------------------
 Version: 0.9.5
 Date: 2026-12-24
   Features:

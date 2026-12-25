@@ -29,6 +29,8 @@
 ---@field quadrant_warp_scale_ratio number
 ---@field quadrant_warp_amp_ratio number
 ---@field demolisher_grid_factor number
+---@field demolisher_min_territory_size integer
+---@field vulcanus_lava_border_margin number
 ---@field protect_nauvis_ores boolean
 ---@field block_oil_and_ammoniacal_oceans boolean
 ---@type AbonConfig
@@ -155,12 +157,28 @@ return {
   -- 4. DEMOLISHER-TERRITORIEN (VULCANUS)
   -- --------------------------------------------------------------------------
 
-  -- Größe des Sub-Rasters, das große Vulcanus-Biom-Inseln in mehrere
-  -- Demolisher-Territorien unterteilt.
+  -- Größe des Sub-Rasters für die Unterteilung großer Mega-Vulcanus-Biom-Inseln
+  -- (innere Vulcanus-Inseln erhalten immer genau 1 geschlossenes Territorium).
   -- Formel: demolisher_grid = max(256, biome_scale * demolisher_grid_factor)
-  -- Beispiel: 1000 * 0.48 = 480 Tiles (~15x15 Chunks pro Territorium).
-  -- Kleinerer Wert = mehr Demolisher pro Insel; größerer Wert = weniger, aber größere Reviere.
-  demolisher_grid_factor = 0.48,
+  -- Beispiel: 1000 * 0.768 = 768 Tiles (entspricht exakt Vanillas 2 * 384 = 768 Tiles).
+  -- Kleinerer Wert = mehr Demolisher pro Mega-Insel; größerer Wert = weniger, aber größere Reviere.
+  demolisher_grid_factor = 0.768,
+
+  -- Mindestgröße eines eigenständigen Demolisher-Territoriums in Chunks (32x32 Tiles).
+  -- Standard: 4 Chunks (verhindert alberne 1-Chunk-Territorien, lässt aber selbst kompakte
+  -- Test-Inseln bei Startgebiet = 25 % noch Demolisher spawnen).
+  -- Sinnvoller Bereich: 4 bis 10 (Vanilla-Vulcanus nutzt 10).
+  -- Hinweis: Sollten durch das Mega-Sub-Raster kleinere Rand-Zwickel mit Lava entstehen,
+  -- werden sie zur Laufzeit automatisch an das Nachbar-Territorium angeschlossen.
+  demolisher_min_territory_size = 4,
+
+  -- Sicherheitsabstand in echten Welt-Tiles innerhalb einer Vulcanus-Biom-Insel,
+  -- bevor offene Lava (lava / lava-hot) spawnen darf (der äußere Saum bleibt normaler Vulcanus-Fels).
+  -- Beispiel: Standard 24 Tiles (> 22,63 Tiles halbe Chunk-Diagonale) verhindert zuverlässig,
+  -- dass Lava an der Küste auf Chunks liegt, deren Mitte außerhalb endet.
+  -- 0 = Lava bis an die äußerste Vulcanus-Grenze erlaubt (Schutz läuft dann allein über +23 Territorium-Saum
+  -- und control.lua). Warnung: Werte > 48 verkleinern Lava-Flächen auf kleinen 17%-/25%-Inseln stark.
+  vulcanus_lava_border_margin = 24,
 
 
   -- --------------------------------------------------------------------------

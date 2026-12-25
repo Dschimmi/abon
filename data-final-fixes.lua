@@ -441,6 +441,14 @@ if mega_enabled then
         nr_m = tostring(ore_margin),
       }
     },
+    {
+      -- Lava erst ab vulcanus_lava_border_margin echten Welt-Tiles innerhalb der Vulcanus-Insel
+      type = "noise-expression",
+      name = "nr_lava_safe",
+      expression = (cfg.vulcanus_lava_border_margin > 0)
+        and ("if(nr_mg_hit, (nr_mg_best_m * nr_start_scale >= " .. tostring(cfg.vulcanus_lava_border_margin) .. ") * (((nr_mg_best_m - nr_mg_other_m) * 0.5) * nr_start_scale >= " .. tostring(cfg.vulcanus_lava_border_margin) .. "), if(nr_in_hit, (nr_in_r - nr_in_d) * nr_start_scale >= " .. tostring(cfg.vulcanus_lava_border_margin) .. ", 0))")
+        or "1"
+    },
   })
 else
   -- Option B (ohne Mega-Biome): Radiale Koordinaten-Skalierung (Integral von 1/g(r)).
@@ -606,6 +614,14 @@ else
         nr_m = tostring(ore_margin),
       }
     },
+    {
+      -- Lava erst ab vulcanus_lava_border_margin echten Welt-Tiles innerhalb der Vulcanus-Insel
+      type = "noise-expression",
+      name = "nr_lava_safe",
+      expression = (cfg.vulcanus_lava_border_margin > 0)
+        and ("if(nr_in_hit, ((nr_in_r - nr_in_d) * nr_rad_g * nr_start_scale) >= " .. tostring(cfg.vulcanus_lava_border_margin) .. ", 0)")
+        or "1"
+    },
   })
 end
 
@@ -659,7 +675,12 @@ local function wrap_proto_autoplace_expr(proto, kind, entry_name, field_name, ta
 end
 
 -- Baut eine zusammengesetzte Noise-Expression aus { [biome_id] = expr_string }
-local function make_biome_switch_expression(name, branches, fallback_str, gate_foreign_ores)
+---@param name string
+---@param branches table
+---@param fallback_str string
+---@param gate_foreign_ores? boolean
+---@param gate_lava? boolean
+local function make_biome_switch_expression(name, branches, fallback_str, gate_foreign_ores, gate_lava)
   local local_exprs = {}
   local ids = {}
   local has_foreign = false
@@ -686,12 +707,13 @@ local function make_biome_switch_expression(name, branches, fallback_str, gate_f
 
   local use_foreign_ore_gate = gate_foreign_ores and has_foreign and (ore_margin > 0)
   local use_nauvis_ore_gate = gate_foreign_ores and cfg.protect_nauvis_ores and (ore_margin > 0)
-  local use_ore_gate = use_foreign_ore_gate or use_nauvis_ore_gate
+  local use_lava_gate = gate_lava and (branches[1] ~= nil)
+  local use_special_gate = use_foreign_ore_gate or use_nauvis_ore_gate or use_lava_gate
 
   local expr_body
-  if #ids == 5 and all_same and not use_ore_gate then
+  if #ids == 5 and all_same and not use_special_gate then
     return first_expr
-  elseif all_same and not use_ore_gate then
+  elseif all_same and not use_special_gate then
     local mask_parts = {}
     for _, id in ipairs(ids) do
       table.insert(mask_parts, "(nr_biome_id == " .. tostring(id) .. ")")
@@ -703,7 +725,9 @@ local function make_biome_switch_expression(name, branches, fallback_str, gate_f
     for i = #ids, 1, -1 do
       local id = ids[i]
       local cond = "(nr_biome_id == " .. tostring(id) .. ")"
-      if id ~= 0 and use_foreign_ore_gate then
+      if id == 1 and use_lava_gate then
+        cond = cond .. " * nr_lava_safe"
+      elseif id ~= 0 and use_foreign_ore_gate then
         cond = cond .. " * nr_ore_safe"
       elseif id == 0 and use_nauvis_ore_gate then
         cond = cond .. " * nr_nauvis_ore_safe"
@@ -1004,11 +1028,13 @@ for _, kind in ipairs(KINDS) do
       end
 
       local is_resource = (kind == "entity" and proto.type == "resource")
+      local is_lava_tile = (kind == "tile" and (entry_name == "lava" or entry_name == "lava-hot"))
       local prob_name = make_biome_switch_expression(
         "nr_p_" .. sanitize(kind .. "_" .. entry_name),
         prob_branches,
         "-1000000",
-        is_resource
+        is_resource,
+        is_lava_tile
       )
       if prob_name then
         nauvis_mgs.property_expression_names[prob_key] = prob_name
@@ -1091,10 +1117,10 @@ if vulcanus_ts and vulcanus_ts.units and #vulcanus_ts.units > 0 and not nauvis_m
 
     data:extend({
       {
-        -- < 0 = kein Territorium; Mega-IDs ab 200.000.001, innere IDs darunter (kollisionsfrei)
+        -- < 0 = kein Territorium; Mega-IDs ab 200.000.001, innere Inseln erhalten je 1 geschlossene ID
         type = "noise-expression",
         name = idx_expr_name,
-        expression = "if(nr_t_mg_is_v, 200000001 + floor(nr_t_sub_cell * 10000000), if(nr_t_in_is_v, 1 + floor(nr_t_in_cell * 10000) * 10000 + floor(nr_t_sub_cell * 10000), -1))",
+        expression = "if(nr_t_mg_is_v, 200000001 + floor(nr_t_sub_cell * 10000000), if(nr_t_in_is_v, 1 + floor(nr_t_in_cell * 10000000), -1))",
         local_expressions = {
           nr_t_wx = "nr_t_rx + basis_noise{x = nr_t_sx, y = nr_t_sy, seed0 = map_seed, seed1 = 1101, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}",
           nr_t_wy = "nr_t_ry + basis_noise{x = nr_t_sx, y = nr_t_sy, seed0 = map_seed, seed1 = 2202, input_scale = 1/" .. tostring(inner_warp_scale) .. ", output_scale = " .. tostring(inner_warp_amp) .. "}",
@@ -1112,8 +1138,9 @@ if vulcanus_ts and vulcanus_ts.units and #vulcanus_ts.units > 0 and not nauvis_m
           nr_t_in_qcx = "nr_t_in_cx + basis_noise{x = nr_t_in_cx, y = nr_t_in_cy, seed0 = map_seed, seed1 = 5101, input_scale = 1/" .. tostring(quad_warp_scale) .. ", output_scale = " .. tostring(quad_warp_amp) .. "}",
           nr_t_in_qcy = "nr_t_in_cy + basis_noise{x = nr_t_in_cx, y = nr_t_in_cy, seed0 = map_seed, seed1 = 5102, input_scale = 1/" .. tostring(quad_warp_scale) .. ", output_scale = " .. tostring(quad_warp_amp) .. "}",
           nr_t_in_valid = "(nr_t_in_cdist >= (" .. tostring(base_dist) .. " + nr_t_in_r)) * (nr_t_in_cdist < (" .. tostring(outer_ring_dist) .. " - nr_t_in_r * 0.5)) * (" .. cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3104) .. " >= " .. tostring(nauvis_share) .. ")",
-          nr_t_in_is_v = "nr_t_in_valid * (nr_t_in_d <= (nr_t_in_r - 16)) * (abs(nr_t_in_qcy) >= abs(nr_t_in_qcx)) * (nr_t_in_qcy >= 0)",
-          nr_t_mg_is_v = "(nr_t_mg_biome == 1) * (nr_t_mg_best_m >= 16)",
+          -- +23 echte Welt-Tiles (> 22,63 Chunk-Diagonale): jeder Chunk mit >= 1 Vulcanus-Tile liegt im Territorium
+          nr_t_in_is_v = "nr_t_in_valid * (nr_t_in_d <= (nr_t_in_r + (23 / nr_start_scale))) * (abs(nr_t_in_qcy) >= abs(nr_t_in_qcx)) * (nr_t_in_qcy >= 0)",
+          nr_t_mg_is_v = "((nr_t_mg_bm1 * nr_start_scale) >= -23) * (nr_t_mg_bm1 >= nr_t_mg_bm2) * (nr_t_mg_bm1 >= nr_t_mg_bm3) * (nr_t_mg_bm1 >= nr_t_mg_bm4)",
           nr_t_in_cell = cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3105),
           nr_t_sub_cell = "voronoi_cell_id{x = nr_t_wx + 12345, y = nr_t_wy + 54321, seed0 = map_seed, seed1 = 8808, grid_size = " .. tostring(demolisher_grid) .. ", distance_type = 'euclidean', jitter = 0.7}",
         }
@@ -1137,9 +1164,10 @@ if vulcanus_ts and vulcanus_ts.units and #vulcanus_ts.units > 0 and not nauvis_m
 
     data:extend({
       {
+        -- 1 geschlossenes Territorium pro innerer Insel (kein Sub-Raster)
         type = "noise-expression",
         name = idx_expr_name,
-        expression = "if(nr_t_in_is_v, 1 + floor(nr_t_in_cell * 10000) * 10000 + floor(nr_t_sub_cell * 10000), -1)",
+        expression = "if(nr_t_in_is_v, 1 + floor(nr_t_in_cell * 10000000), -1)",
         local_expressions = {
           nr_tx = "x + 16",
           nr_ty = "y + 16",
@@ -1168,9 +1196,9 @@ if vulcanus_ts and vulcanus_ts.units and #vulcanus_ts.units > 0 and not nauvis_m
           nr_t_in_qcx = "nr_t_in_cx + basis_noise{x = nr_t_in_cx, y = nr_t_in_cy, seed0 = map_seed, seed1 = 5101, input_scale = 1/" .. tostring(quad_warp_scale) .. ", output_scale = " .. tostring(quad_warp_amp) .. "}",
           nr_t_in_qcy = "nr_t_in_cy + basis_noise{x = nr_t_in_cx, y = nr_t_in_cy, seed0 = map_seed, seed1 = 5102, input_scale = 1/" .. tostring(quad_warp_scale) .. ", output_scale = " .. tostring(quad_warp_amp) .. "}",
           nr_t_in_valid = "(nr_t_in_cdist >= (" .. tostring(base_dist) .. " + nr_t_in_r)) * (" .. cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3104) .. " >= " .. tostring(nauvis_share) .. ")",
-          nr_t_in_is_v = "nr_t_in_valid * (((nr_t_in_r - nr_t_in_d) * nr_t_rad_g) >= 16) * (abs(nr_t_in_qcy) >= abs(nr_t_in_qcx)) * (nr_t_in_qcy >= 0)",
+          -- +23 echte Welt-Tiles (> 22,63 Chunk-Diagonale): jeder Chunk mit >= 1 Vulcanus-Tile liegt im Territorium
+          nr_t_in_is_v = "nr_t_in_valid * (((nr_t_in_r - nr_t_in_d) * nr_t_rad_g * nr_start_scale) >= -23) * (abs(nr_t_in_qcy) >= abs(nr_t_in_qcx)) * (nr_t_in_qcy >= 0)",
           nr_t_in_cell = cell_hash_expr("nr_gx", "nr_gy", inner_scale, 3105),
-          nr_t_sub_cell = "voronoi_cell_id{x = nr_t_uwx + 12345, y = nr_t_uwy + 54321, seed0 = map_seed, seed1 = 8808, grid_size = " .. tostring(demolisher_grid) .. ", distance_type = 'euclidean', jitter = 0.7}",
         }
       },
     })
@@ -1193,7 +1221,7 @@ if vulcanus_ts and vulcanus_ts.units and #vulcanus_ts.units > 0 and not nauvis_m
     units = units_copy,
     territory_index_expression = idx_expr_name,
     territory_variation_expression = var_expr_name,
-    minimum_territory_size = 4,
+    minimum_territory_size = math.max(1, math.floor(cfg.demolisher_min_territory_size)),
   }
 end
 
